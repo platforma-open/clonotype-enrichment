@@ -17,7 +17,6 @@ export const DESIGN_SAMPLES_ANNOTATION = "pl7.app/design/samples";
 export const SUPPORTED_SCHEMA_VERSION = 1;
 
 export type Position = string[];
-export type StepKind = "selection" | "piece" | "portion" | "timecourse";
 
 /** A tensor as this block works with it: structure, plus the label looked up for it. */
 type TensorBase = { label?: TensorLabel };
@@ -26,11 +25,11 @@ export type TrajectoryTensor = TensorBase & {
   type: "trajectory";
   positions: Position[];
   pieceOf: (string | null)[];
-  steps: StepKind[];
 };
 export type PartitionTensor = TensorBase & { type: "partition"; positions: Position[] };
 export type RecurrenceTensor = TensorBase & { type: "recurrence"; positions: Position[] };
-export type PanelArm = { split: string; positions: Position[]; trajectories: string[] };
+/** `material` is the material the arm was cut from, as `anchor.material` is. */
+export type PanelArm = { material: string; positions: Position[]; trajectories: string[] };
 export type PanelTensor = TensorBase & {
   type: "panel";
   anchor: { material: string; reads: string[] };
@@ -67,10 +66,7 @@ export type Design = {
  */
 export type ExperimentDesignData = {
   schemaVersion: number;
-  trajectories: Record<
-    string,
-    { positions: Position[]; pieceOf: (string | null)[]; steps: StepKind[] }
-  >;
+  trajectories: Record<string, { positions: Position[]; pieceOf: (string | null)[] }>;
   partitions: Record<string, { positions: Position[] }>;
   panels: Record<string, { anchor: { material: string; reads: string[] }; arms: PanelArm[] }>;
   recurrence: { positions: Position[] } | null;
@@ -214,7 +210,7 @@ export class Names {
   /** Arm `split` of a panel tensor. */
   arm(panel: PanelTensor, split: string): string {
     const id = this.ids.get(panel);
-    const i = panel.arms.findIndex((a) => a.split === split);
+    const i = panel.arms.findIndex((a) => a.material === split);
     return (id !== undefined && groupName(this.design.labels[id], i)) || split;
   }
 
@@ -440,8 +436,8 @@ function planTensor(
         if (idx > 0 && !trunk) trunk = { trajectory: t, from: 0 };
       }
       arms.push({
-        split: arm.split,
-        name: names.arm(tensor, arm.split),
+        split: arm.material,
+        name: names.arm(tensor, arm.material),
         segments,
         firstPositions: arm.positions,
       });
@@ -581,24 +577,12 @@ function planTensor(
       const armBase = baseline ?? t.positions[s.from];
       const first = baseline ? s.from : s.from + 1;
       const segSteps: string[] = [];
-      let tcStart: Position | undefined;
-      let base = armBase;
+      // Every position is measured against the arm's baseline. The design no longer publishes
+      // what kind of step each one was, so a course-relative baseline would have to be read
+      // from the trajectory's labels instead; see the note in the handoff.
+      const base = armBase;
       for (let i = first; i < t.positions.length; i++) {
-        const step = t.steps[i - 1];
-        if (step === "timecourse") {
-          tcStart ??= t.positions[i - 1];
-          base = tcStart;
-        } else if (step === "portion" && tcStart) {
-          // A whole of the last collection does not restart the course: a 24 h collection
-          // still holds the 6 h material, so it is measured against what was applied.
-          base = tcStart;
-        } else {
-          tcStart = undefined;
-          base = armBase;
-        }
-        let id: string | undefined;
-        if (step === "portion") id = b.check(g, t.positions[i], t.positions[i - 1]);
-        else id = b.step(g, t.positions[i], base);
+        const id = b.step(g, t.positions[i], base);
         if (id) {
           ids.push(id);
           if (b.kindOf(id) === "step") segSteps.push(id);
