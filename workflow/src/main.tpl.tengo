@@ -28,6 +28,10 @@ pfBubbleConv := import(":pf-bubble-conv")
 pfStackedConv := import(":pf-stacked-conv")
 pfControlScatterConv := import(":pf-control-scatter-conv")
 pfClonotypeFrequencyConv := import(":pf-clonotype-frequency-conv")
+pfDesignConv := import(":pf-design-conv")
+pfDesignPlots := import(":pf-design-plots")
+designEnrichmentSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-design-enrichment")
+designPlotsSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-design-plots")
 
 // Label for a per-element entity carried on the pl7.app/variantKey axis.
 // Distinguishes synthetic-repertoire-profiler amplicon variants (which stamp
@@ -81,7 +85,240 @@ columnIdToRef := func(id) {
 	return ref
 }
 
+// Trace label for the settings that change the numbers: downsampling, filters, pseudo-count.
+// `filtering` is taken as an argument rather than read off the args, because the classic path
+// resolves its present-in-rounds values first and the label has to carry the resolved ones.
+settingsLabel := func(downsampling, filtering, pseudoCount) {
+	label := "Downsampling: " + downsampling.type
+	if downsampling.type == "hypergeometric" {
+		label = label + " - " + downsampling.valueChooser
+		if downsampling.valueChooser == "fixed" {
+			label = label + " - " + string(downsampling.n)
+		}
+	}
+	label = label + " - Filtering: " + filtering.baseFilter
+	if pseudoCount > 0 {
+		label = label + " - Pseudo: " + string(pseudoCount)
+	}
+	if filtering.minAbundance.enabled {
+		label = label + " - (" + filtering.minAbundance.metric + ", " + string(filtering.minAbundance.threshold) + ")"
+	}
+	if filtering.presentInRounds.enabled {
+		label = label + " - (" + filtering.presentInRounds.logic + ", " + string(filtering.presentInRounds.rounds) + ")"
+	}
+	return label
+}
+
+// Adds the filter flags for design_enrichment.py. The classic path keeps its own copy of this
+// because enrichment.py also wants --filter_clonotypes, interleaved before each group of flags;
+// folding that in here would change the command every existing classic run is cached under.
+// excludeSequencedLibrary applies only with a sequenced library, which the design path has not.
+addFilterArgs := func(cmd, filtering, withSequencedLibrary) {
+	if filtering.baseFilter == "single-sample" {
+		cmd = cmd.arg("--filter_single_sample")
+	} else if filtering.baseFilter == "shared" {
+		cmd = cmd.arg("--filter_any_zero")
+		if filtering.excludeSequencedLibrary && withSequencedLibrary {
+			cmd = cmd.arg("--exclude_sequenced_library")
+		}
+	}
+	if filtering.minAbundance.enabled {
+		if filtering.minAbundance.metric == "count" {
+			cmd = cmd.arg("--min_abundance").arg(string(filtering.minAbundance.threshold))
+		} else if filtering.minAbundance.metric == "frequency" {
+			cmd = cmd.arg("--min_frequency").arg(string(filtering.minAbundance.threshold))
+		}
+	}
+	if filtering.presentInRounds.enabled {
+		cmd = cmd.arg("--present_in_rounds").arg(string(filtering.presentInRounds.rounds))
+		cmd = cmd.arg("--present_in_rounds_logic").arg(filtering.presentInRounds.logic)
+	}
+	return cmd
+}
+
+// Clonotype definition columns as a CSV keyed by element, or undefined when none are chosen.
+buildClonotypeDefinitionFile := func(columns, args, abundanceSpec) {
+	if args.clonotypeDefinition == undefined || len(args.clonotypeDefinition) == 0 {
+		return undefined
+	}
+	table := pframes.csvFileBuilder()
+	for i, columnRef in args.clonotypeDefinition {
+		table.add(columns.getColumn(columnRef), {header: "clonotypeDefinition_" + i})
+	}
+	table.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
+	table.mem("16GiB")
+	table.cpu(1)
+	return table.build()
+}
+
+// The plan with every label taken out. The file a step is given is what decides whether it runs
+// again, so a plan carrying display text made renaming a sample recompute the enrichment for the
+// same answer. The numbers are built from this; design_plots.py gets the whole plan.
+planStructure := func(plan) {
+	positions := []
+	for p in plan.positions {
+		positions = append(positions, { id: p.id, samples: p.samples })
+	}
+	comparisons := []
+	for c in plan.comparisons {
+		comparisons = append(comparisons, { id: c.id, num: c.num, den: c.den })
+	}
+	scores := []
+	for s in plan.scores {
+		kept := { id: s.id, target: s.target, controls: s.controls, steps: s.steps, path: s.path }
+		if s.threshold != undefined {
+			kept["threshold"] = s.threshold
+		}
+		if s.controlThresholds != undefined {
+			kept["controlThresholds"] = s.controlThresholds
+		}
+		scores = append(scores, kept)
+	}
+	return { positions: positions, comparisons: comparisons, scores: scores }
+}
+
+// ---- Experiment design (draft) ----
+// When the block runs with a design, `args.design` holds the plan built by the
+// model (see model/src/design.ts). The comparisons come from the plan, not from
+// a condition column, so this branch needs only the abundance.
+designBody := func(args) {
+	blockId := wf.blockId().getDataAsJson()
+	columns := args.columns
+	plan := args.design
+	abundanceSpec := columns.getSpec(args.abundanceRef)
+
+	cloneTable := pframes.csvFileBuilder()
+	cloneTable.add(columns.getColumn(args.abundanceRef), {header: "abundance"})
+	cloneTable.setAxisHeader(abundanceSpec.axesSpec[0].name, "sampleId")
+	cloneTable.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
+	cloneTable.mem("32GiB")
+	cloneTable.cpu(1)
+	cloneTable = cloneTable.build()
+
+	runDownsampling := exec.builder().
+		software(downsamplingSw).
+		mem("32GiB").
+		cpu(8).
+		writeFile("downsampling.json", json.encode(args.downsampling)).
+		addFile("input.csv", cloneTable).
+		saveFile("result.csv").
+		run()
+
+	cmd := exec.builder().
+		software(designEnrichmentSw).
+		mem("16GiB").
+		cpu(2).
+		addFile("input.csv", runDownsampling.getFile("result.csv")).
+		writeFile("plan.json", json.encode(planStructure(plan))).
+		arg("--input").arg("input.csv").
+		arg("--plan").arg("plan.json").
+		arg("--output").arg("design_enrichment.csv").
+		arg("--filtered_too_much").arg("filtered_too_much.txt").
+		arg("--pseudo_count").arg(string(args.pseudoCount)).
+		arg("--plot_data").arg("plot_data.csv").
+		arg("--stats").arg("stats.json").
+		arg("--enrichment_threshold").arg(string(args.enrichmentThreshold)).
+		arg("--control_threshold").arg(string(args.controlThreshold))
+	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args, abundanceSpec)
+	if clonotypeDefinitionFile != undefined {
+		cmd = cmd.addFile("clonotypeDefinition.csv", clonotypeDefinitionFile).
+			arg("--clonotype-definition").arg("clonotypeDefinition.csv")
+	}
+	run := addFilterArgs(cmd, args.FilteringConfig, false).
+		saveFile("design_enrichment.csv").
+		saveFile("plot_data.csv").
+		saveFileContent("filtered_too_much.txt").
+		saveFileContent("stats.json").
+		printErrStreamToStdout().
+		saveStdoutContent().
+		run()
+
+	// Labels enter here, after the numbers are settled: this reads one frame and writes three.
+	plots := exec.builder().
+		software(designPlotsSw).
+		mem("8GiB").
+		cpu(1).
+		addFile("plot_data.csv", run.getFile("plot_data.csv")).
+		writeFile("plan.json", json.encode(plan)).
+		arg("--plot_data").arg("plot_data.csv").
+		arg("--plan").arg("plan.json").
+		arg("--plot_freq").arg("plot_freq.csv").
+		arg("--plot_bubble").arg("plot_bubble.csv").
+		arg("--plot_control").arg("plot_control.csv").
+		arg("--enrichment_threshold").arg(string(args.enrichmentThreshold)).
+		arg("--control_threshold").arg(string(args.controlThreshold)).
+		saveFile("plot_freq.csv").
+		saveFile("plot_bubble.csv").
+		saveFile("plot_control.csv").
+		printErrStreamToStdout().
+		saveStdoutContent().
+		run()
+
+	importParams := pfDesignConv.getColumns(abundanceSpec, plan, blockId, args.enrichmentThreshold)
+	designPf := xsv.importFile(run.getFile("design_enrichment.csv"), "csv", importParams,
+		{ cpu: 1, mem: "16GiB" })
+
+	trace := pSpec.makeTrace(abundanceSpec,
+		{
+			type: "milaboratories.clonotype-enrichment.design",
+			importance: 200,
+			label: args.customBlockLabel || plan.designName
+		},
+		{
+			type: "milaboratories.clonotype-enrichment.downsampling",
+			importance: 30,
+			label: settingsLabel(args.downsampling, args.FilteringConfig, args.pseudoCount)
+		})
+
+	exports := pframes.pFrameBuilder()
+	for c in importParams.columns {
+		exports.add(c.id, trace.inject(designPf[c.id + ".spec"]), designPf[c.id + ".data"])
+	}
+
+	// Plot data. The line and bar plots read the same frame, as in classic mode
+	importPlot := func(file, params) {
+		return pframes.exportFrame(xsv.importFile(plots.getFile(file), "csv", params, { cpu: 1, mem: "16GiB" }))
+	}
+	freqPf := importPlot("plot_freq.csv", pfDesignPlots.freqColumns(abundanceSpec, len(plan.tracks)))
+	outputs := {
+		enrichmentPf: pframes.exportFrame(designPf),
+		filteredTooMuch: run.getFileContent("filtered_too_much.txt"),
+		outStats: run.getFileContent("stats.json"),
+		bubblePf: importPlot("plot_bubble.csv", pfDesignPlots.bubbleColumns(abundanceSpec, len(plan.tracks))),
+		linePf: freqPf,
+		stackedPf: freqPf
+	}
+	// The control scatter only when some score has controls
+	for s in plan.scores {
+		if len(s.controls) > 0 {
+			outputs.controlScatterPf = importPlot("plot_control.csv", pfDesignPlots.controlColumns(abundanceSpec, len(plan.tracks)))
+			break
+		}
+	}
+
+	return {
+		outputs: outputs,
+		exports: {
+			design: exports.build()
+		}
+	}
+}
+
 wf.prepare(func(args){
+	if args.design != undefined {
+		designBundle := wf.createPBundleBuilder()
+		designBundle.addAnchor("main", columnIdToRef(args.abundanceRef))
+		designBundle.addSingle(args.abundanceRef)
+		if args.clonotypeDefinition != undefined {
+			for columnRef in args.clonotypeDefinition {
+				designBundle.addSingle(columnRef)
+			}
+		}
+		return {
+			columns: designBundle.build()
+		}
+	}
+
 
 	// Every column arrives as a result-pool column id. The abundance column is also the anchor
 	// the parent-normalization inputs are matched against.
@@ -146,6 +383,11 @@ wf.prepare(func(args){
 })
 
 wf.body(func(args) {
+	if args.design != undefined {
+		return designBody(args)
+	}
+
+
 
 	// Load input parameters and related variables
 	blockId := wf.blockId().getDataAsJson()
@@ -172,28 +414,11 @@ wf.body(func(args) {
 		antigenControlConfig.sequencedLibraryEnabled = false
 	}
 
-	// Prepare trace label (Frequencies are always the same, so we don't need to add the condition order)
-	// Downsampling will cause it to change, so lets add it
-	// Filtering will also cause changes, so include filtering mode
-	label := ""
-	if downsampling.type == "hypergeometric" {
-		if downsampling.valueChooser == "fixed" {
-			label = "Downsampling: " + downsampling.type + " - " + downsampling.valueChooser + " - " + string(downsampling.n)
-		} else {
-			label = "Downsampling: " + downsampling.type + " - " + downsampling.valueChooser
-		}
-	} else {
-		label = "Downsampling: " + downsampling.type
-	}
-
-	// Add filtering mode to ensure cache differentiation
+	// Trace label: the settings that change the numbers, so a cached result is not reused across
+	// them. The condition order is left out, as frequencies do not depend on it.
 	FilteringConfig := args.FilteringConfig
 	FilteringConfig.presentInRounds.rounds = columnValue.valuesOf(FilteringConfig.presentInRounds.rounds)
-	label = label + " - Filtering: " + FilteringConfig.baseFilter
-
-	if args.pseudoCount > 0 {
-		label = label + " - Pseudo: " + string(args.pseudoCount)
-	}
+	label := settingsLabel(downsampling, FilteringConfig, args.pseudoCount)
 
 	// Optional subset: only its elements enter the analysis. The trace roots in the filter
 	// so downstream labels name it.
@@ -233,17 +458,7 @@ wf.body(func(args) {
 	cloneTable.cpu(1)
 	cloneTable = cloneTable.build()
 
-	clonotypeDefinitionFile := undefined
-	if args.clonotypeDefinition != undefined && len(args.clonotypeDefinition) > 0 {
-		clonotypeDefinitionTable := pframes.csvFileBuilder()
-		for i, columnRef in args.clonotypeDefinition {
-			clonotypeDefinitionTable.add(columns.getColumn(columnRef), {header: "clonotypeDefinition_" + i})
-		}
-		clonotypeDefinitionTable.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
-		clonotypeDefinitionTable.mem("16GiB")
-		clonotypeDefinitionTable.cpu(1)
-		clonotypeDefinitionFile = clonotypeDefinitionTable.build()
-	}
+	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args, abundanceSpec)
 
 	runDownsampling := exec.builder().
 		software(downsamplingSw).
@@ -267,13 +482,6 @@ wf.body(func(args) {
 	}
 
 	//////////// Enrichment analysis ////////////
-	if FilteringConfig.minAbundance.enabled {
-		label = label + " - (" + FilteringConfig.minAbundance.metric + ", " + string(FilteringConfig.minAbundance.threshold) + ")"
-	}
-	if FilteringConfig.presentInRounds.enabled {
-		label = label + " - (" + FilteringConfig.presentInRounds.logic + ", " + string(FilteringConfig.presentInRounds.rounds) + ")"
-	}
-
 	// Both options are opt-in, so an ordinary run keeps its exact command and its cached result.
 	runEnrichment := func(elementMap, withParentInputs) {
 		// Run enrichment script with boolean filtering flags for reliable cache differentiation

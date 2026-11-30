@@ -52,6 +52,23 @@ export function parseRunColumn(value: unknown): ColumnUniversalId | undefined {
   return undefined;
 }
 
+/** Labels for the abundance dropdown: the dataset the column came from, then the column itself. */
+export const ABUNDANCE_LABELS = {
+  includeNativeLabel: true,
+  addLabelAsSuffix: true,
+  forceTraceElements: ["milaboratories.samples-and-data/dataset"],
+};
+
+/** A design and the input it runs over, as one dropdown value: design mode picks the pair in a
+ *  single choice, so the design, the column and its subset travel together. */
+export function designInputValue(
+  designId: string,
+  abundanceRef: ColumnUniversalId,
+  filterRef?: ColumnUniversalId,
+): string {
+  return JSON.stringify([designId, abundanceRef, filterRef ?? null]);
+}
+
 /** Primary raw abundances per sample: the first of exactly two axes is the sample. */
 export const PRIMARY_ABUNDANCE: RelaxedColumnSelector = {
   axes: [{ name: [exact("pl7.app/sampleId")] }, {}],

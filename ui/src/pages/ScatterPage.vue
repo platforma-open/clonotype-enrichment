@@ -46,6 +46,9 @@ const defaultOptions = computed((): PredefinedGraphOption<"scatterplot-umap">[] 
       selectedSource: frequencySpec.axesSpec[0],
     },
   ];
+  // Tabbed by path, like every other plot.
+  const pathAxis = frequencySpec.axesSpec[2];
+  if (pathAxis) defaults.push({ inputName: "tabBy", selectedSource: pathAxis });
   return defaults;
 });
 
@@ -59,7 +62,7 @@ const inputElementAxis = computed(() => {
 
 const dataColumnPredicate = (spec: PColumnSpec) =>
   inputElementAxis.value !== undefined &&
-  spec.axesSpec.length === 1 &&
+  (spec.axesSpec.length === 1 || spec.axesSpec[1]?.name === "pl7.app/design/score") &&
   spec.axesSpec[0].name === inputElementAxis.value &&
   spec.annotations?.["pl7.app/toPlot"] === "true";
 
