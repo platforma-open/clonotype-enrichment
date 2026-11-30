@@ -438,8 +438,11 @@ const createParentStatesTables = () => {
   );
 };
 
-// Check if the output enrichment file is empty
+// Check if the output enrichment file is empty. The shape is read once per handle, and a table
+// still filling reads as no rows, so the run's state is a dependency of its own: the count is
+// taken again once the run ends, and until then nothing is claimed.
 const isEmpty = asyncComputed(async () => {
+  if (app.model.outputs.isRunning) return undefined;
   if (!app.model.outputs.pt.ok || !app.model.outputs.pt.value) return undefined;
   const handle = app.model.outputs.pt.value.fullTableHandle;
   if (!handle) return undefined;

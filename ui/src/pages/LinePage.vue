@@ -4,8 +4,10 @@ import { GraphMaker } from "@milaboratories/graph-maker";
 import type { PColumnSpec } from "@platforma-sdk/model";
 import { computed } from "vue";
 import { useApp } from "../app";
+import { dropStaleFacet } from "./dropStaleFacet";
 
 const app = useApp();
+dropStaleFacet(app.model.data.lineState);
 
 const defaultOptions = computed((): PredefinedGraphOption<"scatterplot">[] | null => {
   if (!app.model.outputs.stackedPCols) return null;

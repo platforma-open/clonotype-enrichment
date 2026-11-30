@@ -44,6 +44,9 @@ def check_run() -> None:
             {"id": "p2", "label": "r1", "name": "r1", "samples": ["s_r1"]},
             {"id": "p3", "label": "ctrl", "name": "ctrl", "samples": ["s_ctrl"]},
             {"id": "p4", "label": "neg", "name": "neg", "samples": ["s_neg"]},
+            # a merged fraction: what a preference comparison is measured against, and so a
+            # position no single path holds
+            {"id": "p5", "label": "a+b", "name": "a+b", "samples": ["s_lib", "s_r1"]},
         ],
         "comparisons": [
             {"id": "c1", "label": "r1 / lib", "group": "arm", "kind": "step", "num": "p2", "den": "p1"},
@@ -51,6 +54,9 @@ def check_run() -> None:
             {"id": "c2", "label": "ctrl / lib", "group": "arm", "kind": "control", "num": "p3", "den": "p1"},
             # an ordinary step, but of an arm whose every end point is a control
             {"id": "c3", "label": "neg / lib", "group": "neg", "kind": "step", "num": "p4", "den": "p1"},
+            # its denominator lies on no path, so only its numerator says where it is drawn
+            {"id": "c4", "label": "arm: r1 vs a+b", "group": "arm", "kind": "preference",
+             "num": "p2", "den": "p5"},
         ],
         "scores": [
             {
@@ -72,12 +78,15 @@ def check_run() -> None:
         "arms": [
             {"split": "arm", "name": "arm", "role": "target", "score": "s1"},
             {"split": "neg", "name": "neg", "role": "control"},
+            {"split": "arm2", "name": "arm2", "role": "target"},
         ],
         # two paths over the same positions: the one comparison belongs to both, as a step the
         # parallel lines share does
         "tracks": [
             {"label": "arm · a", "group": "arm", "positions": ["p1", "p2"]},
             {"label": "arm · b", "group": "arm", "positions": ["p1", "p2"]},
+            # another arm's path: nothing of this arm's may be drawn under it
+            {"label": "arm2 · a", "group": "arm2", "positions": ["p1"]},
         ],
     }
     rows = [("s_lib", "winner", 10.0), ("s_r1", "winner", 900.0), ("s_ctrl", "winner", 20.0),
@@ -122,10 +131,13 @@ def check_run() -> None:
         bubble = pl.read_csv(d / "bubble.csv")
         control = pl.read_csv(d / "control.csv")
 
-    assert set(got.columns) == {"elementId", "c1", "c2", "c3", "s1", "s1_max", "s1_ctrl",
+    assert set(got.columns) == {"elementId", "c1", "c2", "c3", "c4", "s1", "s1_max", "s1_ctrl",
                                 "s1_spec", "s1_quality"}, got.columns
-    # neither a control comparison nor a control arm's own steps are plotted
-    assert set(bubble["Comparison"]) == {"r1 / lib"}, bubble
+    # neither a control comparison nor a control arm's own steps are plotted, and the arm prefix
+    # is dropped where what is left still tells this path's comparisons apart
+    assert set(bubble["Comparison"]) == {"r1 / lib", "r1 vs a+b"}, bubble
+    # a comparison against a merged fraction belongs to its own paths, never to every path
+    assert "arm2 · a" not in set(bubble["Track"]), bubble
     assert set(control.columns) == {"elementId", "Score", "Track", "TargetEnrichment",
                                     "MaxNegControlEnrichment", "BindingSpecificity",
                                     "Frequency"}, control.columns

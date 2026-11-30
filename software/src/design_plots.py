@@ -120,25 +120,38 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
     control_arms = {a["name"] for a in plan.get("arms", []) if a["role"] == "control"}
     plotted = [c for c in plan["comparisons"]
                if c["kind"] != "control" and c["group"] not in control_arms]
+    # Grouped by the same paths as the frequency plots. A comparison belongs to every path holding
+    # both its ends, so a step the parallel lines share is drawn in each of them, as that step's
+    # frequency is. Failing that, to the paths holding its numerator: a preference comparison is
+    # measured against a merged fraction, which lies on no single path, but the fraction it is
+    # about does. Failing that, to its own arm's paths, never to all of them.
+    tracks = plan.get("tracks", [])
+
+    def tracks_of(c: dict) -> list[str]:
+        both = [t["label"] for t in tracks
+                if c["num"] in t["positions"] and c["den"] in t["positions"]]
+        num = [t["label"] for t in tracks if c["num"] in t["positions"]]
+        arm = [t["label"] for t in tracks if t["group"] == c["group"]]
+        return both or num or arm or [c["group"]]
+
+    per_track: dict[str, list[dict]] = {}
+    for c in plotted:
+        for label in tracks_of(c):
+            per_track.setdefault(label, []).append(c)
+
     parts = []
     tops = {g: top_of(g) for g in dict.fromkeys(c["group"] for c in plotted)}
-    for c in plotted:
-        top = tops[c["group"]]
-        # Facetted by the same paths as the frequency plots. A comparison belongs to every path
-        # holding both its ends, so a step the parallel lines share is drawn in each of them, as
-        # that step's frequency is. One off every path is a trunk step they all came through, so
-        # it is drawn in each of those too rather than under a facet named after a group.
-        tracks = plan.get("tracks", [])
-        labels = [t["label"] for t in tracks
-                  if c["num"] in t["positions"] and c["den"] in t["positions"]]
-        labels = labels or [t["label"] for t in tracks] or [c["group"]]
-        for label in labels:
-            parts.append(top.select(
+    for label, drawn in per_track.items():
+        # The arm prefix is redundant under a tab that already names the arm, but only the whole
+        # label is unique: a trunk comparison and an arm's can name the same two rounds. Dropped
+        # only where what is left still tells this path's comparisons apart.
+        short = {c["id"]: c["label"].removeprefix(f"{c['group']}: ") for c in drawn}
+        if len(set(short.values())) < len(drawn):
+            short = {c["id"]: c["label"] for c in drawn}
+        for c in drawn:
+            parts.append(tops[c["group"]].select(
                 "elementId",
-                # The label as the plan made it, arm prefix and all. Dropping the prefix reads
-                # better under a facet that already names the arm, but only the whole label is
-                # unique: a trunk comparison and an arm's can name the same two rounds.
-                pl.lit(c["label"]).alias("Comparison"),
+                pl.lit(short[c["id"]]).alias("Comparison"),
                 pl.lit(label).alias("Track"),
                 quality(label),
                 pl.col(c["id"]).alias("Enrichment"),

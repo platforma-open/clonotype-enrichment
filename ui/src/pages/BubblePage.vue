@@ -4,8 +4,10 @@ import { GraphMaker } from "@milaboratories/graph-maker";
 import type { PColumnSpec } from "@platforma-sdk/model";
 import { computed } from "vue";
 import { useApp } from "../app";
+import { dropStaleFacet } from "./dropStaleFacet";
 
 const app = useApp();
+dropStaleFacet(app.model.data.bubbleState);
 
 const defaultOptions = computed((): PredefinedGraphOption<"bubble">[] | null => {
   if (!app.model.outputs.bubblePCols) return null;
