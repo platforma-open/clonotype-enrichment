@@ -5,18 +5,27 @@
 // into an analysis plan that the workflow computes. The object files its tensors under four
 // sections by type and keeps every name in `labels`.
 //
-// Everything here is pure: no SDK calls, so it can be unit-tested and reused
-// by the UI.
+// Everything here is pure: it reads a design and the user's choices, and calls nothing that
+// needs a render ctx, so it can be unit-tested and reused by the UI.
+//
+// The published shapes and the names they are filed under belong to the SDK, so this block and
+// Samples & Data hold one definition between them rather than a copy each.
+import {
+  designAnalyses,
+  EXPERIMENT_DESIGN_SCHEMA_VERSION,
+  parseDesignTensorId,
+  type DesignLabelColumn,
+  type DesignPanelArm,
+  type DesignPosition,
+  type DesignTensorLabel,
+  type ExperimentDesignData,
+} from "@platforma-sdk/model";
 
-export const DESIGN_OBJECT_KIND = "ExperimentDesign";
-export const DESIGN_OBJECT_NAME = "pl7.app/design";
-/** The sample axis the ids in `positions` belong to, so a block can find the data that covers them. */
-export const DESIGN_SAMPLE_AXIS_ANNOTATION = "pl7.app/design/sampleAxis";
-/** Every sample the design names, so coverage is checked without reading the object's data. */
-export const DESIGN_SAMPLES_ANNOTATION = "pl7.app/design/samples";
-export const SUPPORTED_SCHEMA_VERSION = 1;
+export type { ExperimentDesignData };
 
-export type Position = string[];
+export const SUPPORTED_SCHEMA_VERSION = EXPERIMENT_DESIGN_SCHEMA_VERSION;
+
+export type Position = DesignPosition;
 
 /** A tensor as this block works with it: structure, plus the label looked up for it. */
 type TensorBase = { label?: TensorLabel };
@@ -29,7 +38,7 @@ export type TrajectoryTensor = TensorBase & {
 export type PartitionTensor = TensorBase & { type: "partition"; positions: Position[] };
 export type RecurrenceTensor = TensorBase & { type: "recurrence"; positions: Position[] };
 /** `material` is the material the arm was cut from, as `anchor.material` is. */
-export type PanelArm = { material: string; positions: Position[]; trajectories: string[] };
+export type PanelArm = DesignPanelArm;
 export type PanelTensor = TensorBase & {
   type: "panel";
   anchor: { material: string; reads: string[] };
@@ -39,16 +48,9 @@ export type Tensor = TrajectoryTensor | PartitionTensor | RecurrenceTensor | Pan
 
 /** One label column set: the metadata columns read together, one value tuple per group
  *  (null for a group with no reads). */
-export type LabelColumn = { cols: string[]; values: (string[] | null)[] };
+export type LabelColumn = DesignLabelColumn;
 /** STEP 3 label of a tensor. Groups are its positions; for a panel, its arms. */
-export type TensorLabel = {
-  axes: LabelColumn[];
-  mixed: LabelColumn[];
-  within: string[];
-  constant: [string, string][];
-  /** Trajectories only: the columns that name the last position, which the axes do not. */
-  end?: [string, string][];
-};
+export type TensorLabel = DesignTensorLabel;
 
 export type Design = {
   designId: string;
@@ -56,27 +58,8 @@ export type Design = {
   tensors: Record<string, Tensor>;
   /** By tensor id; empty when the design has no labels. */
   labels: Record<string, TensorLabel>;
-};
-
-/**
- * The published design object. Samples & Data owns this shape
- * (`samples-and-data/model/src/design_tensors`, type `ExperimentDesignData`); it is repeated here
- * because the two blocks share no package. A section says what a tensor is, so nothing reads a
- * type out of an id, and `labels` holds everything meant for a reader.
- */
-export type ExperimentDesignData = {
-  schemaVersion: number;
-  trajectories: Record<string, { positions: Position[]; pieceOf: (string | null)[] }>;
-  partitions: Record<string, { positions: Position[] }>;
-  panels: Record<string, { anchor: { material: string; reads: string[] }; arms: PanelArm[] }>;
-  recurrence: { positions: Position[] } | null;
-  labels: {
-    materials: Record<string, string>;
-    trajectories: Record<string, TensorLabel>;
-    partitions: Record<string, TensorLabel>;
-    panels: Record<string, TensorLabel>;
-    recurrence?: TensorLabel;
-  };
+  /** As published, for the SDK readers that work on the sections rather than this flat map. */
+  data: ExperimentDesignData;
 };
 
 /**
@@ -90,7 +73,7 @@ export function readDesign(
   name: string,
 ): Design | undefined {
   if (data?.schemaVersion !== SUPPORTED_SCHEMA_VERSION) return undefined;
-  const design: Design = { designId, name: name || designId, tensors: {}, labels: {} };
+  const design: Design = { designId, name: name || designId, tensors: {}, labels: {}, data };
   const put = (id: string, tensor: Tensor, label: TensorLabel | undefined) => {
     design.tensors[id] = label ? { ...tensor, label } : tensor;
     if (label) design.labels[id] = label;
@@ -104,18 +87,6 @@ export function readDesign(
   if (data.recurrence)
     put("recurrence", { type: "recurrence", ...data.recurrence }, data.labels.recurrence);
   return design;
-}
-
-/** Every sample the design's tensors name. A design can only be analysed where all of these
- *  carry abundance, so this is what the input dropdown checks the abundance against. */
-export function designSamples(design: Design): string[] {
-  const out = new Set<string>();
-  for (const t of Object.values(design.tensors)) {
-    const positions = t.type === "panel" ? t.arms.flatMap((a) => a.positions) : t.positions;
-    for (const p of positions) for (const s of p) out.add(s);
-    if (t.type === "panel") for (const s of t.anchor.reads) out.add(s);
-  }
-  return [...out];
 }
 
 /**
@@ -235,25 +206,31 @@ export type Labeler = (sampleIds: string[]) => string;
 
 export type ComparisonOption = { value: string; label: string; kind: "panel" | "trajectory" };
 
-/** Every panel, then every trajectory no panel covers. A trajectory inside a panel is computed
- *  with the panel's arm it belongs to, so offering it alone would repeat the same numbers. */
+/**
+ * What this block offers for a design: the SDK's analyses, kept to the ones it can run.
+ *
+ * A panel runs with the trajectories through its arms, so offering one of those alone would
+ * repeat the same numbers. Partitions and the recurrence are analyses too, and this block has
+ * nothing to do with them yet, so they are dropped here rather than in the grouping.
+ */
 export function comparisonOptions(design: Design, label: Labeler): ComparisonOption[] {
   const names = new Names(design, label);
   const out: ComparisonOption[] = [];
-  const entries = Object.entries(design.tensors);
-  const covered = new Set<string>();
-  for (const [id, t] of entries) {
-    if (t.type !== "panel") continue;
-    for (const a of t.arms) for (const tid of a.trajectories) covered.add(tid);
-    out.push({ value: id, kind: "panel", label: panelSummary(design, t) });
-  }
-  for (const [id, t] of entries) {
-    if (t.type !== "trajectory" || covered.has(id)) continue;
-    out.push({
-      value: id,
-      kind: "trajectory",
-      label: `Path ${t.positions.map((p) => names.pos(p)).join(" → ")}`,
-    });
+  for (const analysis of designAnalyses(design.designId, design.data)) {
+    const head = parseDesignTensorId(analysis.tensors[0]!);
+    if (head.type === "panel") {
+      const panel = design.tensors[head.tensor];
+      if (panel?.type !== "panel") continue;
+      out.push({ value: head.tensor, kind: "panel", label: panelSummary(design, panel) });
+    } else if (head.type === "trajectory") {
+      const trajectory = design.tensors[head.tensor];
+      if (trajectory?.type !== "trajectory") continue;
+      out.push({
+        value: head.tensor,
+        kind: "trajectory",
+        label: `Path ${trajectory.positions.map((p) => names.pos(p)).join(" → ")}`,
+      });
+    }
   }
   return out;
 }

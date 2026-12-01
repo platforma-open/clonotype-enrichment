@@ -6,7 +6,6 @@ import type {
 } from "@platforma-open/milaboratories.clonotype-enrichment.kind";
 import { kind } from "@platforma-open/milaboratories.clonotype-enrichment.kind";
 import type {
-  AxisId,
   ColumnUniversalId,
   ColumnValueId,
   DatasetOption,
@@ -28,7 +27,13 @@ import {
   createPlDataTableStateV2,
   createPlDataTableV3,
   deriveColumnOptions,
+  deriveExperimentDesignOptions,
+  experimentDesign,
+  experimentDesignId,
+  experimentDesignSampleAxis,
+  experimentDesignSamples,
   isColumnUniversalId,
+  listExperimentDesigns,
   isColumnValueId,
   isPColumnSpec,
   readAnnotationJson,
@@ -42,17 +47,7 @@ import {
 } from "./abundance";
 import { getClonotypeDefinitionOptions } from "./clonotype_definition";
 import { findColumn, getOutputColumns, toIdsAndSpecs, toPColumns } from "./columns";
-import {
-  DESIGN_OBJECT_KIND,
-  DESIGN_OBJECT_NAME,
-  DESIGN_SAMPLES_ANNOTATION,
-  DESIGN_SAMPLE_AXIS_ANNOTATION,
-  buildPlan,
-  readDesign,
-  type Design,
-  type ExperimentDesignData,
-  type Plan,
-} from "./design";
+import { buildPlan, readDesign, type Design, type Plan } from "./design";
 import { getMetadataOptions } from "./metadata_columns";
 import {
   getAbundanceSamples,
@@ -592,27 +587,17 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
 
     // Each design is its own object in the pool. Its spec carries the sample axis and the samples
     // it names, so the pairing below reads none of their contents.
-    const designs = ctx.resultPool
-      .getOptions((s) => s.kind === DESIGN_OBJECT_KIND && s.name === DESIGN_OBJECT_NAME)
-      .map((opt) => {
-        const spec = ctx.resultPool.getSpecByRef(opt.ref);
-        const parse = <T>(annotation: string): T | undefined => {
-          try {
-            return JSON.parse(spec?.annotations?.[annotation] ?? "null") ?? undefined;
-          } catch {
-            return undefined;
-          }
-        };
-        return {
-          ref: opt.ref,
-          designId: spec?.domain?.["pl7.app/design/designId"] ?? opt.ref.name,
-          label: spec?.annotations?.["pl7.app/label"] ?? opt.label,
-          // `getAxisId` behind this drops an empty domain, so the design's axis and the column's
-          // compare equal however each of the two was written.
-          axis: parse<AxisId>(DESIGN_SAMPLE_AXIS_ANNOTATION),
-          samples: parse<string[]>(DESIGN_SAMPLES_ANNOTATION) ?? [],
-        };
-      });
+    const listed = listExperimentDesigns();
+    const named = deriveExperimentDesignOptions(listed);
+    const designs = listed.map((design, at) => ({
+      ref: design.ref,
+      designId: experimentDesignId(design.spec) ?? design.ref.name,
+      label: named[at]?.label ?? design.ref.name,
+      // `getAxisId` behind this drops an empty domain, so the design's axis and the column's
+      // compare equal however each of the two was written.
+      axis: experimentDesignSampleAxis(design.spec),
+      samples: experimentDesignSamples(design.spec) ?? [],
+    }));
 
     for (const dataset of abundanceDatasets(ctx)) {
       const abundanceRef = toColumnId(dataset.primary.ref);
@@ -659,15 +644,14 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
   .output("designView", (ctx) => {
     const { designRef, designId, abundanceRef } = ctx.data;
     if (!designRef || designId === undefined || !abundanceRef) return undefined;
-    const object = ctx.resultPool.getDataByRef(designRef);
-    const data = object?.data?.getDataAsJsonOrUndefined<ExperimentDesignData>();
+    const found = experimentDesign(designRef);
+    const data = found?.getData();
     // undefined while the object is still computing, which is not an error to show
-    if (object && !data) return undefined;
-    const spec = ctx.resultPool.getSpecByRef(designRef);
+    if (found && !data) return undefined;
     const design: Design | undefined = readDesign(
       data,
       designId,
-      spec?.annotations?.["pl7.app/label"] ?? designId,
+      found?.spec.annotations?.["pl7.app/label"] ?? designId,
     );
     if (!design) return { error: "The design is not available" };
 
