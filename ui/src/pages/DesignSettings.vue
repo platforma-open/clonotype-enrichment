@@ -11,37 +11,24 @@ import { designControlMode } from "@platforma-open/milaboratories.clonotype-enri
 import {
   PlAccordionSection,
   PlAlert,
+  PlBtnGhost,
   PlBtnGroup,
   PlCheckboxGroup,
   PlDropdown,
   PlNumberField,
 } from "@platforma-sdk/ui-vue";
-import { computed, shallowRef, watchEffect } from "vue";
+import { computed } from "vue";
 import { useApp } from "../app";
+import { useDesignPlan } from "./designPlan";
 import EnrichmentThreshold from "./EnrichmentThreshold.vue";
 
 const app = useApp();
-const view = computed(() => app.model.outputs.designView);
-
-/**
- * `designView` is an output, so it reads as undefined for as long as the model takes to rebuild
- * it, and every setting here is a change that triggers a rebuild. Taken straight, the fields would
- * empty out on each click and come back when the output lands. These keep the last list the model
- * gave: the settings stay put, and are replaced the moment a new list arrives.
- */
-function sticky<T>(pick: () => readonly T[] | undefined) {
-  const last = shallowRef<readonly T[]>([]);
-  watchEffect(() => {
-    const next = pick();
-    if (next !== undefined) last.value = next;
-  });
-  return last;
-}
+const { view, setDesignData, planOutdated } = useDesignPlan();
 
 /** One checkbox per end point, control or not, so a control can be unticked again. A control only
  *  subtracts within its own comparison, so the end points are offered one comparison at a time;
  *  two panels over separate material would otherwise read as one list of interchangeable ticks. */
-const ends = sticky(() => view.value?.plan?.ends);
+const ends = computed(() => view.value?.plan?.ends ?? []);
 const endGroups = computed(() => {
   const groups = new Map<string, { value: string; label: string }[]>();
   for (const { end, name, comparison } of ends.value)
@@ -51,7 +38,7 @@ const endGroups = computed(() => {
 
 const controlEnds = computed({
   get: () => app.model.data.designControlEnds ?? [],
-  set: (v: string[]) => (app.model.data.designControlEnds = v),
+  set: (v: string[]) => setDesignData({ designControlEnds: v }),
 });
 
 /** The run's control cutoff. Design mode shares the field classic mode keeps in its own settings. */
@@ -67,7 +54,7 @@ const controlThreshold = computed({
 /** No control at all, or the ticked end points taken together as the background to subtract. */
 const controlMode = computed({
   get: () => designControlMode(app.model.data),
-  set: (v: DesignControlMode) => (app.model.data.designControlMode = v),
+  set: (v: DesignControlMode) => setDesignData({ designControlMode: v }),
 });
 const controlModeOptions = [
   { value: "none" as const, label: "No controls" },
@@ -78,13 +65,13 @@ function setTarget(partition: string, value: string | undefined) {
   const next = { ...(app.model.data.designTargetPieces ?? {}) };
   if (value === undefined) delete next[partition];
   else next[partition] = value;
-  app.model.data.designTargetPieces = next;
+  setDesignData({ designTargetPieces: next });
 }
 
 /** One cutoff for the run, or one per end point. The run's own field stays in the main settings. */
 const thresholdMode = computed({
   get: () => app.model.data.designThresholdMode ?? "global",
-  set: (v: DesignThresholdMode) => (app.model.data.designThresholdMode = v),
+  set: (v: DesignThresholdMode) => setDesignData({ designThresholdMode: v }),
 });
 const thresholdModeOptions = [
   { value: "global" as const, label: "Global" },
@@ -101,14 +88,19 @@ function setThreshold(end: string, value: number | undefined) {
   const next = { ...(app.model.data.designThresholds ?? {}) };
   if (value === undefined) delete next[end];
   else next[end] = value;
-  app.model.data.designThresholds = next;
+  setDesignData({ designThresholds: next });
 }
 
-/** The target-fraction questions blink with everything else, so they are kept the same way. */
-const questions = sticky(() => view.value?.questions);
+const questions = computed(() => view.value?.questions ?? []);
 </script>
 
 <template>
+  <PlAlert v-if="planOutdated" type="info" icon>
+    The design or its sample names changed since these settings were made. The run uses the plan as
+    it was until you update it.
+    <PlBtnGhost @click="setDesignData({})">Update plan</PlBtnGhost>
+  </PlAlert>
+
   <template v-if="endGroups.length > 0">
     <PlBtnGroup v-model="controlMode" :options="controlModeOptions" label="Control" :compact="true">
       <template #tooltip>

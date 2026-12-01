@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type {
+  BlockData,
   ParentRunSummary,
   SampleValues,
 } from "@platforma-open/milaboratories.clonotype-enrichment.model";
@@ -45,6 +46,7 @@ import { asyncComputed } from "@vueuse/core";
 import { computed, ref, shallowRef, watch, watchEffect } from "vue";
 import { useApp } from "../app";
 import DesignSettings from "./DesignSettings.vue";
+import { useDesignPlan } from "./designPlan";
 import type { SampleValuesState } from "../sample_values";
 import { useSampleValues } from "../sample_values";
 
@@ -188,9 +190,11 @@ const inputModeOptions = [
 ];
 const designMode = computed(() => inputMode.value === "design");
 
+const { source: designSource, setDesignData } = useDesignPlan();
+
 /** One entry per design and input that run together: a dataset or one of its subsets, as the
  *  dataset picker lists them in the other mode. */
-const designInputs = computed(() => app.model.outputs.designInputOptions?.options ?? []);
+const designInputs = computed(() => designSource.value?.options ?? []);
 const designInputOptions = computed(() =>
   designInputs.value.map((d) => ({ value: d.value, label: d.label })),
 );
@@ -204,56 +208,30 @@ const designInput = computed(
     )?.value,
 );
 
-/** The pair, written as one choice: a design and the input its plan reads, subset included. */
+/** The pair, written as one choice: a design and the input its plan reads, subset included. The
+ *  plan is rebuilt even for the same design, as the input names its samples. */
 function setDesignInput(value: string | undefined) {
   const picked = designInputs.value.find((d) => d.value === value);
-  app.model.data.abundanceRef = picked?.abundanceRef;
-  app.model.data.filterRef = picked?.filterRef;
-  setDesign(picked?.designId, picked?.ref);
+  setDesignData({
+    abundanceRef: picked?.abundanceRef,
+    filterRef: picked?.filterRef,
+    ...designChange(picked?.designId, picked?.ref),
+  });
 }
-
-/** The chosen design is one this dataset does not cover. The model can only say so while that
- *  design is still chosen, so the note is kept here and the choice dropped: no plan is ever built
- *  against samples that have no abundance. Written with updateData, as it reacts to an output. */
-const uncovered = ref<{ missing: number; total: number }>();
-const uncoveredShown = ref(true);
-watchEffect(() => {
-  const missed = app.model.outputs.designInputOptions?.uncovered;
-  if (!missed) return;
-  uncovered.value = missed;
-  uncoveredShown.value = true;
-  void app.updateData((d) => ({
-    ...d,
-    designId: undefined,
-    designRef: undefined,
-    designControlEnds: [],
-    designTargetPieces: {},
-    designPlan: undefined,
-  }));
-});
 
 /** A different design makes every choice taken against the previous one meaningless. */
-function setDesign(designId?: string, designRef?: PlRef) {
-  const d = app.model.data;
-  if (designId === d.designId) return;
-  uncovered.value = undefined;
-  d.designControlEnds = [];
-  d.designTargetPieces = {};
-  d.designPlan = undefined;
-  d.designId = designId;
-  d.designRef = designRef;
+function designChange(designId?: string, designRef?: PlRef): Partial<BlockData> {
+  if (designId === app.model.data.designId) return {};
+  return { designId, designRef, designControlEnds: [], designTargetPieces: {} };
 }
 
-// The args lambda has no access to the result pool, so the plan built by the `designView` output
-// is copied into the block data. Written with updateData: a plain assignment made in reaction to
-// an output change falls in the SDK's ignored update window and is not saved.
-watchEffect(() => {
-  if (!designMode.value) return;
-  const plan = app.model.outputs.designView?.plan;
-  const next = plan === undefined ? undefined : JSON.parse(JSON.stringify(plan));
-  if (JSON.stringify(next) !== JSON.stringify(app.model.data.designPlan))
-    void app.updateData((d) => ({ ...d, designPlan: next }));
-});
+function setDesign(designId?: string, designRef?: PlRef) {
+  setDesignData(designChange(designId, designRef));
+}
+
+/** The chosen design is one this dataset no longer covers. Shown, not acted on: the choice is the
+ *  person's to change, and a watcher dropping it would write from every open window. */
+const uncovered = computed(() => (designMode.value ? designSource.value?.uncovered : undefined));
 
 /** Present-in-rounds options: the design's positions in design mode, else the conditions. The
  *  saved value is the position's id, not its label: a label is a derived name, so renaming a
@@ -843,7 +821,7 @@ function failureOf(state: SampleValuesState | undefined): string | undefined {
       required
       @update:model-value="setDesignInput"
     />
-    <PlAlert v-if="designMode && uncovered" v-model="uncoveredShown" type="info" icon closeable>
+    <PlAlert v-if="uncovered" type="warn" icon>
       That design does not fit this dataset: {{ uncovered.missing }} of its
       {{ uncovered.total }} samples have no abundance here. Pick another one.
     </PlAlert>

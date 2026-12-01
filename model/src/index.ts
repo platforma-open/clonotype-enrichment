@@ -149,6 +149,31 @@ export function designControlMode(data: {
   return data.designControlMode ?? (data.designControlEnds?.length ? "pooled" : "none");
 }
 
+/** The plan for the block's design choices, with `labels` naming the samples. Called by the UI
+ *  with `designInputOptions`' design and labels, in the handler of the change it plans for. */
+export function planDesign(
+  design: Design,
+  labels: Record<string, string>,
+  data: Pick<
+    BlockData,
+    | "designControlMode"
+    | "designControlEnds"
+    | "designTargetPieces"
+    | "designThresholdMode"
+    | "designThresholds"
+  >,
+) {
+  return buildPlan(
+    design,
+    {
+      controlEnds: designControlMode(data) === "pooled" ? (data.designControlEnds ?? []) : [],
+      targetPieces: data.designTargetPieces ?? {},
+      thresholds: data.designThresholdMode === "endpoint" ? (data.designThresholds ?? {}) : {},
+    },
+    (ids) => ids.map((id) => labels[id] ?? id).join(" + "),
+  );
+}
+
 export type BlockData = {
   customBlockLabel: string;
   // Labels of the chosen clonotype-definition columns as the result pool shows them, kept in
@@ -199,7 +224,8 @@ export type BlockData = {
   designThresholdMode?: DesignThresholdMode;
   /** End point -> its own enrichment cutoff; read only in "endpoint" mode. */
   designThresholds?: Record<string, number>;
-  /** The plan built from the choices above; written by the UI from `designView.plan`. */
+  /** The plan built from the choices above (`planDesign`). Written by the UI in the same change
+   *  as a choice, never by a watcher, so an upstream rename does not stale the block. */
   designPlan?: Plan;
 };
 
@@ -600,6 +626,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     // Set when the pair the block holds has stopped being offered, so the dropdown reads empty
     // for a reason the UI can state.
     let uncovered: { missing: number; total: number } | undefined;
+    // What `planDesign` needs, so the UI builds the plan in the same click that changes a choice.
+    const loaded: Record<string, Design> = {};
+    const sampleLabels: Record<string, Record<string, string>> = {};
 
     // Each design is its own object in the pool. Its spec carries the sample axis and the samples
     // it names, so the pairing below reads none of their contents.
@@ -614,6 +643,13 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
       axis: experimentDesignSampleAxis(design.spec),
       samples: experimentDesignSamples(design.spec) ?? [],
     }));
+    // A design whose contents are still computing, or not readable, is not offered yet.
+    for (const d of designs) {
+      const found = experimentDesign(d.ref);
+      const name = found?.spec.annotations?.["pl7.app/label"] ?? d.designId;
+      const read = readDesign(found?.getData(), d.designId, name);
+      if (read) loaded[d.designId] = read;
+    }
 
     for (const dataset of abundanceDatasets(ctx)) {
       const abundanceRef = toColumnId(dataset.primary.ref);
@@ -642,6 +678,8 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
             uncovered = { missing, total: design.samples.length };
           continue;
         }
+        if (!loaded[design.designId]) continue;
+        sampleLabels[abundanceRef] ??= ctx.resultPool.findLabels(sampleAxis) ?? {};
         for (const input of inputs)
           options.push({
             value: designInputValue(design.designId, abundanceRef, input.filterRef),
@@ -653,45 +691,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
           });
       }
     }
-    return { options, uncovered };
-  })
-
-  // Comparison options, questions and the plan for the selected design.
-  .output("designView", (ctx) => {
-    const { designRef, designId, abundanceRef } = ctx.data;
-    if (!designRef || designId === undefined || !abundanceRef) return undefined;
-    const found = experimentDesign(designRef);
-    const data = found?.getData();
-    // undefined while the object is still computing, which is not an error to show
-    if (found && !data) return undefined;
-    const design: Design | undefined = readDesign(
-      data,
-      designId,
-      found?.spec.annotations?.["pl7.app/label"] ?? designId,
-    );
-    if (!design) return { error: "The design is not available" };
-
-    const sampleAxis = findColumn(abundanceRef)?.getSpec()?.axesSpec?.[0];
-    const labels = sampleAxis ? (ctx.resultPool.findLabels(sampleAxis) ?? {}) : {};
-    const label = (ids: string[]) => ids.map((id) => labels[id] ?? id).join(" + ");
-
-    const result = buildPlan(
-      design,
-      {
-        controlEnds:
-          designControlMode(ctx.data) === "pooled" ? (ctx.data.designControlEnds ?? []) : [],
-        targetPieces: ctx.data.designTargetPieces ?? {},
-        thresholds:
-          ctx.data.designThresholdMode === "endpoint" ? (ctx.data.designThresholds ?? {}) : {},
-      },
-      label,
-    );
-    return {
-      designName: design.name,
-      questions: result.questions,
-      plan: result.plan,
-      error: result.error,
-    };
+    return { options, uncovered, designs: loaded, sampleLabels };
   })
 
   .output("sequenceColumnOptions", (ctx) => {
