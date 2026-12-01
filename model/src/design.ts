@@ -12,6 +12,7 @@
 // Samples & Data hold one definition between them rather than a copy each.
 import {
   designAnalyses,
+  designGroupName,
   designPositionKey,
   designTensor,
   designTensorIds,
@@ -88,25 +89,8 @@ export function readDesign(
   return design;
 }
 
-/**
- * Name of group `i` of a tensor, read from its STEP 3 label: the values of every axis, blanks
- * left out. Two or more axes are a confound (the table cannot say which one varies), so all
- * are shown, joined by " · ". A value that is a bare number is shown with its column name
- * ("selection 2"). Undefined when the label has no axis, the group is a hole or every value
- * is blank; callers then fall back to the sample labels.
- */
-export function groupName(label: TensorLabel | undefined, i: number): string | undefined {
-  if (!label?.axes.length) return undefined;
-  const parts = label.axes
-    .map((a) =>
-      (a.values[i] ?? [])
-        .map((v, j) => (v === "" ? "" : /^-?\d+(\.\d+)?$/.test(v) ? `${a.cols[j]} ${v}` : v))
-        .filter(Boolean)
-        .join(" "),
-    )
-    .filter(Boolean);
-  return parts.length ? parts.join(" · ") : undefined;
-}
+/** Name of group `i` of a tensor, as every block that reads a design names it. */
+export const groupName = designGroupName;
 
 /** Display names for one design, from its labels; sample labels where there are none. */
 export class Names {
