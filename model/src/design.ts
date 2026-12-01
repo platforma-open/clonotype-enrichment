@@ -12,12 +12,20 @@
 // Samples & Data hold one definition between them rather than a copy each.
 import {
   designAnalyses,
+  designPositionKey,
+  designTensor,
+  designTensorIds,
+  designTensorLabel,
   EXPERIMENT_DESIGN_SCHEMA_VERSION,
   parseDesignTensorId,
   type DesignLabelColumn,
+  type DesignPanel,
   type DesignPanelArm,
+  type DesignPartition,
   type DesignPosition,
+  type DesignRecurrence,
   type DesignTensorLabel,
+  type DesignTrajectory,
   type ExperimentDesignData,
 } from "@platforma-sdk/model";
 
@@ -30,20 +38,12 @@ export type Position = DesignPosition;
 /** A tensor as this block works with it: structure, plus the label looked up for it. */
 type TensorBase = { label?: TensorLabel };
 
-export type TrajectoryTensor = TensorBase & {
-  type: "trajectory";
-  positions: Position[];
-  pieceOf: (string | null)[];
-};
-export type PartitionTensor = TensorBase & { type: "partition"; positions: Position[] };
-export type RecurrenceTensor = TensorBase & { type: "recurrence"; positions: Position[] };
+export type TrajectoryTensor = TensorBase & { type: "trajectory" } & DesignTrajectory;
+export type PartitionTensor = TensorBase & { type: "partition" } & DesignPartition;
+export type RecurrenceTensor = TensorBase & { type: "recurrence" } & DesignRecurrence;
 /** `material` is the material the arm was cut from, as `anchor.material` is. */
 export type PanelArm = DesignPanelArm;
-export type PanelTensor = TensorBase & {
-  type: "panel";
-  anchor: { material: string; reads: string[] };
-  arms: PanelArm[];
-};
+export type PanelTensor = TensorBase & { type: "panel" } & DesignPanel;
 export type Tensor = TrajectoryTensor | PartitionTensor | RecurrenceTensor | PanelTensor;
 
 /** One label column set: the metadata columns read together, one value tuple per group
@@ -74,18 +74,17 @@ export function readDesign(
 ): Design | undefined {
   if (data?.schemaVersion !== SUPPORTED_SCHEMA_VERSION) return undefined;
   const design: Design = { designId, name: name || designId, tensors: {}, labels: {}, data };
-  const put = (id: string, tensor: Tensor, label: TensorLabel | undefined) => {
-    design.tensors[id] = label ? { ...tensor, label } : tensor;
-    if (label) design.labels[id] = label;
-  };
-  for (const [id, t] of Object.entries(data.trajectories))
-    put(id, { type: "trajectory", ...t }, data.labels.trajectories[id]);
-  for (const [id, t] of Object.entries(data.partitions))
-    put(id, { type: "partition", ...t }, data.labels.partitions[id]);
-  for (const [id, t] of Object.entries(data.panels))
-    put(id, { type: "panel", ...t }, data.labels.panels[id]);
-  if (data.recurrence)
-    put("recurrence", { type: "recurrence", ...data.recurrence }, data.labels.recurrence);
+  for (const id of designTensorIds(designId, data)) {
+    const tensor = designTensor(data, id);
+    if (tensor === undefined) continue;
+    const key = parseDesignTensorId(id);
+    // this block keys its map by the tensor's own id; a design has one recurrence and so
+    // gives it none
+    const at = key.type === "recurrence" ? "recurrence" : key.tensor;
+    const label = designTensorLabel(data, id);
+    design.tensors[at] = label ? { ...tensor, label } : tensor;
+    if (label) design.labels[at] = label;
+  }
   return design;
 }
 
@@ -348,7 +347,8 @@ export type PlanResult = {
   error?: string;
 };
 
-export const posKey = (p: Position): string => JSON.stringify([...p].sort());
+/** Kept under this block's own name because its stored choices are filed under these keys. */
+export const posKey = designPositionKey;
 
 type Segment = {
   trajectory: TrajectoryTensor;
