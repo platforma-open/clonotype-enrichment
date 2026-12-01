@@ -4,10 +4,8 @@ import { GraphMaker } from "@milaboratories/graph-maker";
 import type { PColumnSpec } from "@platforma-sdk/model";
 import { computed } from "vue";
 import { useApp } from "../app";
-import { dropStaleFacet } from "./dropStaleFacet";
 
 const app = useApp();
-dropStaleFacet(app.model.data.bubbleState);
 
 const defaultOptions = computed((): PredefinedGraphOption<"bubble">[] | null => {
   if (!app.model.outputs.bubblePCols) return null;
@@ -34,9 +32,9 @@ const defaultOptions = computed((): PredefinedGraphOption<"bubble">[] | null => 
       selectedSource: enrichmentCol.axesSpec[1],
     },
     // A third axis where there is something to split by: the baseline in classic mode, the path
-    // in a design with several. Tabbed, so each part gets the full plot.
+    // in a design with several. Faceted, so the parts sit side by side.
     ...(enrichmentCol.axesSpec.length > 2
-      ? [{ inputName: "tabBy" as const, selectedSource: enrichmentCol.axesSpec[2] }]
+      ? [{ inputName: "facetBy" as const, selectedSource: enrichmentCol.axesSpec[2] }]
       : []),
     {
       inputName: "valueColor",

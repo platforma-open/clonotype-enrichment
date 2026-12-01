@@ -242,6 +242,11 @@ function withoutNegativeControlFlags(config: AntigenControlConfig): AntigenContr
   return rest;
 }
 
+function withFreeFacetAxes(state: GraphMakerState): GraphMakerState {
+  const axes = state.axesSettings;
+  return { ...state, axesSettings: { ...axes, other: { ...axes?.other, facetSharedBy: "none" } } };
+}
+
 function migrateScatterStateToUmap(state: GraphMakerState): GraphMakerState {
   const optionsState = state?.optionsState;
   if (optionsState?.type !== "scatterplot" || optionsState.components === undefined) return state;
@@ -329,6 +334,14 @@ const dataModel = new DataModelBuilder({ kind })
     ...data,
     antigenControlConfig: withoutNegativeControlFlags(data.antigenControlConfig),
   }))
+  // The bubble, line and bar plots facet where they tabbed before. Their facets keep their own
+  // axes, since the parts hold different conditions; the shared default meant nothing while tabbed.
+  .migrate<BlockData>("v6", (data) => ({
+    ...data,
+    bubbleState: withFreeFacetAxes(data.bubbleState),
+    lineState: withFreeFacetAxes(data.lineState),
+    stackedState: withFreeFacetAxes(data.stackedState),
+  }))
   // `params` is absent when a block is created by hand rather than from a
   // template, so every field the contract carries keeps its own default.
   .init(({ params }) => ({
@@ -373,6 +386,7 @@ const dataModel = new DataModelBuilder({ kind })
     bubbleState: {
       title: "Enrichment",
       template: "bubble",
+      axesSettings: { other: { facetSharedBy: "none" } },
       layersSettings: {
         bubble: {
           normalizationDirection: null,
@@ -383,6 +397,7 @@ const dataModel = new DataModelBuilder({ kind })
     lineState: {
       title: "Top enriched sequences",
       template: "curve_dots",
+      axesSettings: { other: { facetSharedBy: "none" } },
       currentTab: null,
       layersSettings: {
         curve: {
@@ -393,6 +408,7 @@ const dataModel = new DataModelBuilder({ kind })
     stackedState: {
       title: "Top enriched sequences",
       template: "stackedArea",
+      axesSettings: { other: { facetSharedBy: "none" } },
       currentTab: null,
     },
     scatterState: {

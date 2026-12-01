@@ -4,10 +4,8 @@ import { GraphMaker } from "@milaboratories/graph-maker";
 import type { PColumnSpec } from "@platforma-sdk/model";
 import { computed } from "vue";
 import { useApp } from "../app";
-import { dropStaleFacet } from "./dropStaleFacet";
 
 const app = useApp();
-dropStaleFacet(app.model.data.stackedState);
 
 const defaultOptions = computed((): PredefinedGraphOption<"discrete">[] | null => {
   if (!app.model.outputs.stackedPCols) return null;
@@ -37,10 +35,10 @@ const defaultOptions = computed((): PredefinedGraphOption<"discrete">[] | null =
       selectedSource: frequencyColSpec.axesSpec[1],
     },
   ];
-  // Design mode adds a path axis. Tabbed: the paths hold different positions, so they cannot
-  // share an x axis, and one at a time each gets the full plot.
+  // Design mode adds a path axis, faceted. The paths hold different positions, so the facets
+  // keep their own axes (see `facetSharedBy` in the model).
   const pathAxis = frequencyColSpec.axesSpec[2];
-  if (pathAxis) defaults.push({ inputName: "tabBy", selectedSource: pathAxis });
+  if (pathAxis) defaults.push({ inputName: "facetBy", selectedSource: pathAxis });
   return defaults;
 });
 

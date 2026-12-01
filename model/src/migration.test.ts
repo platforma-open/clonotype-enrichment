@@ -73,8 +73,8 @@ const storedAtV2 = {
 describe("v3 migration", () => {
   const migrated = () => migrate(storedAtV2, "v2");
 
-  test("lands at v5", () => {
-    expect(migrated().version).toBe("v5");
+  test("lands at v6", () => {
+    expect(migrated().version).toBe("v6");
   });
 
   test("refs to upstream outputs become their result-pool ids", () => {
@@ -214,7 +214,7 @@ describe("v5 migration", () => {
 
   test("the negative-control flags are dropped and the rest of the setup is kept", () => {
     const { version, data } = migrate(storedAtV4, "v4");
-    expect(version).toBe("v5");
+    expect(version).toBe("v6");
     expect(data.antigenControlConfig).toEqual(configWithoutFlags);
   });
 
@@ -227,7 +227,37 @@ describe("v5 migration", () => {
   });
 });
 
+describe("v6 migration", () => {
+  const shared = (title: string, template: string) => ({
+    ...graph(title, template),
+    axesSettings: { other: { facetSharedBy: "xy", facetColumns: 2 } },
+  });
+  const storedAtV5 = () => ({
+    ...migrate(storedAtV2, "v2").data,
+    bubbleState: shared("Enrichment", "bubble"),
+    lineState: shared("Top enriched sequences", "curve_dots"),
+    stackedState: shared("Top enriched sequences", "stackedArea"),
+    scatterState: shared("Binding specificity", "dots"),
+  });
+
+  test("the bubble, line and bar facets stop sharing axes; the rest of the settings stay", () => {
+    const { data } = migrate(storedAtV5(), "v5");
+    const free = { other: { facetSharedBy: "none", facetColumns: 2 } };
+    expect(data.bubbleState.axesSettings).toEqual(free);
+    expect(data.lineState.axesSettings).toEqual(free);
+    expect(data.stackedState.axesSettings).toEqual(free);
+  });
+
+  test("the control scatter keeps its shared axes", () => {
+    const stored = storedAtV5();
+    const { data } = migrate(stored, "v5");
+    expect(data.scatterState).toEqual(stored.scatterState);
+  });
+});
+
 // Internals
+
+type PlotState = { axesSettings?: unknown };
 
 type MigratedData = {
   customBlockLabel: string;
@@ -246,6 +276,10 @@ type MigratedData = {
     controlConditionsOrder: string[];
     sequencedLibraryAntigen?: string;
   };
+  bubbleState: PlotState;
+  lineState: PlotState;
+  stackedState: PlotState;
+  scatterState: PlotState;
 };
 
 /** Runs the block's storage migration, as the app does when it opens a block, on `data`. */
