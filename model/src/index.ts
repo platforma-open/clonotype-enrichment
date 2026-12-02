@@ -29,9 +29,9 @@ import {
   createPlDataTableV3,
   deriveColumnOptions,
   deriveExperimentDesignOptions,
+  designSamples,
   experimentDesign,
   experimentDesignSampleAxis,
-  experimentDesignSamples,
   isColumnUniversalId,
   listExperimentDesigns,
   isColumnValueId,
@@ -638,26 +638,27 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     const loaded: Record<string, Design> = {};
     const sampleLabels: Record<string, Record<string, string>> = {};
 
-    // Each design is its own object in the pool. Its spec carries the sample axis and the samples
-    // it names, so the pairing below reads none of their contents.
+    // Each design is its own object in the pool. Its spec carries the sample axis; the samples it
+    // names come from its contents.
     const listed = listExperimentDesigns();
     const named = deriveExperimentDesignOptions(listed);
-    const designs = listed.map((design, at) => ({
-      ref: design.ref,
-      designId: design.id,
-      label: named[at]?.label ?? design.ref.name,
-      // `getAxisId` behind this drops an empty domain, so the design's axis and the column's
-      // compare equal however each of the two was written.
-      axis: experimentDesignSampleAxis(design.spec),
-      samples: experimentDesignSamples(design.spec) ?? [],
-    }));
-    // A design whose contents are still computing, or not readable, is not offered yet.
-    for (const d of designs) {
-      const found = experimentDesign(d.ref);
-      const name = found?.spec.annotations?.["pl7.app/label"] ?? d.label;
-      const read = readDesign(found?.getData(), d.designId, name);
-      if (read) loaded[d.designId] = read;
-    }
+    const designs = listed.map((design, at) => {
+      const label = named[at]?.label ?? design.ref.name;
+      const found = experimentDesign(design.ref);
+      const name = found?.spec.annotations?.["pl7.app/label"] ?? label;
+      const read = readDesign(found?.getData(), design.id, name);
+      if (read) loaded[design.id] = read;
+      return {
+        ref: design.ref,
+        designId: design.id,
+        label,
+        // `getAxisId` behind this drops an empty domain, so the design's axis and the column's
+        // compare equal however each of the two was written.
+        axis: experimentDesignSampleAxis(design.spec),
+        // Undefined while the contents are still computing, or not readable.
+        samples: read && designSamples(read.data),
+      };
+    });
 
     for (const dataset of abundanceDatasets(ctx)) {
       const abundanceRef = toColumnId(dataset.primary.ref);
@@ -679,6 +680,8 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
       for (const design of designs) {
         if (!design.axis) continue;
         if (canonicalizeAxisId(design.axis) !== canonicalizeAxisId(sampleAxis)) continue;
+        // Not offered yet, and not reported uncovered either: nothing is known against it.
+        if (!design.samples) continue;
         // Strict containment: every sample the design names must carry abundance here.
         const missing = samples ? design.samples.filter((s) => !samples.has(s)).length : 0;
         if (missing > 0) {
@@ -686,7 +689,6 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
             uncovered = { missing, total: design.samples.length };
           continue;
         }
-        if (!loaded[design.designId]) continue;
         sampleLabels[abundanceRef] ??= ctx.resultPool.findLabels(sampleAxis) ?? {};
         for (const input of inputs)
           options.push({
