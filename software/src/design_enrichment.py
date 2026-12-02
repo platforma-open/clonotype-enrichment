@@ -250,7 +250,9 @@ def quality(out: pl.DataFrame, s: dict, threshold: float) -> pl.Expr:
     clone that ends low is a Rescuer or a Weak Binder, never a non-binder.
     """
     mx, fq, overall = pl.col(f"{s['id']}_max"), pl.col(f"{s['id']}_freq"), pl.col(s["target"])
-    q = lambda e, p: out.select(e.fill_null(0.0).quantile(p)).item()
+    # A filter that removed every clone leaves no rows, whose quantile is None; the run still
+    # finishes and reports filtered_too_much, as classic mode does.
+    q = lambda e, p: out.select(e.fill_null(0.0).quantile(p)).item() or 0.0
     high = max(threshold, q(mx, 0.75))
     stable = max(threshold, q(overall, 0.50))
     low, freq_cut = q(mx, 0.25), q(fq, 0.75)

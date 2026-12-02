@@ -37,6 +37,9 @@ def main() -> None:
     with open(args.plan) as f:
         plan = json.load(f)
     res = pl.read_csv(args.plot_data, infer_schema_length=None)
+    # Types are not inferred from a file with no rows (a filter removed every clone) or a column
+    # with no values; all but the id and the two class columns are numbers.
+    res = res.with_columns(pl.exclude("elementId", "^.*_(quality|spec)$").cast(pl.Float64))
     write_plots(args, plan, res)
     print(f"design plots: {res.height} elements, {len(plan.get('tracks', []))} tracks, "
           f"{len(plan['comparisons'])} comparisons, {len(plan['scores'])} scores")
