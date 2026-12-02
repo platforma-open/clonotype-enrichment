@@ -187,8 +187,23 @@ designBody := func(args) {
 	plan := args.design
 	abundanceSpec := columns.getSpec(args.abundanceRef)
 
-	cloneTable := pframes.csvFileBuilder()
-	cloneTable.add(columns.getColumn(args.abundanceRef), {header: "abundance"})
+	// Optional subset, as in classic mode: only its elements enter the analysis, the trace roots
+	// in it and the exports say so. Without one, the plain builder (unfiltered runs unchanged).
+	traceSpec := abundanceSpec
+	cloneTable := undefined
+	if is_undefined(args.inputFilter) {
+		cloneTable = pframes.csvFileBuilder()
+		cloneTable.add(columns.getColumn(args.abundanceRef), {header: "abundance"})
+	} else {
+		f := columns.getColumn(args.inputFilter)
+		traceSpec = f.spec
+		cloneTable = pframes.tableBuilder("csv")
+		cloneTable.addPrimary("main", {
+			__isPrimaryRef: "v1",
+			column: columns.getColumn(args.abundanceRef),
+			filter: { spec: f.spec, data: f.data }
+		}, {header: "abundance"})
+	}
 	cloneTable.setAxisHeader(abundanceSpec.axesSpec[0].name, "sampleId")
 	cloneTable.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
 	cloneTable.mem("32GiB")
@@ -258,7 +273,7 @@ designBody := func(args) {
 	designPf := xsv.importFile(run.getFile("design_enrichment.csv"), "csv", importParams,
 		{ cpu: 1, mem: "16GiB" })
 
-	trace := pSpec.makeTrace(abundanceSpec,
+	trace := pSpec.makeTrace(traceSpec,
 		{
 			type: "milaboratories.clonotype-enrichment.design",
 			importance: 200,
@@ -272,7 +287,11 @@ designBody := func(args) {
 
 	exports := pframes.pFrameBuilder()
 	for c in importParams.columns {
-		exports.add(c.id, trace.inject(designPf[c.id + ".spec"]), designPf[c.id + ".data"])
+		spec := trace.inject(designPf[c.id + ".spec"])
+		if !is_undefined(args.inputFilter) {
+			spec.domain["pl7.app/inputSubset"] = args.inputFilter
+		}
+		exports.add(c.id, spec, designPf[c.id + ".data"])
 	}
 
 	// Plot data. The line and bar plots read the same frame, as in classic mode
@@ -309,6 +328,9 @@ wf.prepare(func(args){
 		designBundle := wf.createPBundleBuilder()
 		designBundle.addAnchor("main", columnIdToRef(args.abundanceRef))
 		designBundle.addSingle(args.abundanceRef)
+		if !is_undefined(args.inputFilter) {
+			designBundle.addSingle(args.inputFilter)
+		}
 		if args.clonotypeDefinition != undefined {
 			for columnRef in args.clonotypeDefinition {
 				designBundle.addSingle(columnRef)
