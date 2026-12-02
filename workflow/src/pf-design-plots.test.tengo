@@ -1,0 +1,29 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+pfDesignPlots := import(":pf-design-plots")
+
+// Two parallel lines sharing their rounds, one round past R9, and a position named only by label.
+plan := {
+	positions: [
+		{id: "p1", step: "R1"},
+		{id: "p2", step: "R2"},
+		{id: "p3", step: "R10"},
+		{id: "p4", step: "R1"},
+		{id: "p5", step: "R2"},
+		{id: "p6", step: "", name: "", label: "Sorted"}
+	],
+	tracks: [
+		{positions: ["p1", "p2", "p3"]},
+		{positions: ["p4", "p5", "p6"]}
+	]
+}
+
+Test_rounds_in_path_order_each_once := func() {
+	test.isEqual(["R1", "R2", "R10", "Sorted"], pfDesignPlots.roundOrder(plan),
+		"path order, not name order; a shared round listed once; label when nothing else names it")
+}
+
+Test_condition_axis_declares_the_order := func() {
+	axis := pfDesignPlots.freqColumns({axesSpec: [{}, {name: "element"}]}, plan).axes[1]
+	test.isEqual("[\"R1\",\"R2\",\"R10\",\"Sorted\"]", axis.spec.annotations["pl7.app/discreteValues"],
+		"the plots read their x order from here")
+}

@@ -3,6 +3,7 @@
 // with a path or score axis where a design has several.
 ll := import("@platforma-sdk/workflow-tengo:ll")
 maps := import("@platforma-sdk/workflow-tengo:maps")
+json := import("json")
 
 PATH_AXIS := "pl7.app/design/track"
 COMPARISON_AXIS := "pl7.app/design/comparisonName"
@@ -48,14 +49,40 @@ qualityColumn := {
 	}
 }
 
+// The rounds in path order, each once at its first appearance, as design_plots.py names them.
+// The plots order their x axis by this, since the names alone sort wrong ("R10" before "R2").
+roundOrder := func(plan) {
+	stepOf := {}
+	for p in plan.positions {
+		step := p.step
+		if is_undefined(step) || step == "" {
+			step = is_undefined(p.name) || p.name == "" ? p.label : p.name
+		}
+		stepOf[p.id] = step
+	}
+	order := []
+	seen := {}
+	for t in plan.tracks {
+		for pid in t.positions {
+			if is_undefined(seen[stepOf[pid]]) {
+				seen[stepOf[pid]] = true
+				order = append(order, stepOf[pid])
+			}
+		}
+	}
+	return order
+}
+
 // Line and bar plots: top clones' frequency along each path of the plan. The path axis only
 // where the plan holds more than one: a single path facetted by itself is a strip with one title.
-freqColumns := func(abundanceSpec, tracks) {
+freqColumns := func(abundanceSpec, plan) {
+	condition := stringAxis("Condition", "pl7.app/condition", "Position")
+	condition.spec.annotations["pl7.app/discreteValues"] = string(json.encode(roundOrder(plan)))
 	axes := [
 		{ column: "elementId", spec: abundanceSpec.axesSpec[1] },
-		stringAxis("Condition", "pl7.app/condition", "Position")
+		condition
 	]
-	if tracks > 1 {
+	if len(plan.tracks) > 1 {
 		axes = append(axes, stringAxis("Track", PATH_AXIS, "Path"))
 	}
 	return {
@@ -135,6 +162,7 @@ controlColumns := func(abundanceSpec, tracks) {
 export ll.toStrict({
 	PATH_AXIS: PATH_AXIS,
 	SCORE_AXIS: SCORE_AXIS,
+	roundOrder: roundOrder,
 	freqColumns: freqColumns,
 	bubbleColumns: bubbleColumns,
 	controlColumns: controlColumns

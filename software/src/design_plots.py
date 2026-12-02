@@ -94,15 +94,14 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
     parts = []
     for t in plan.get("tracks", []):
         top = top_of(t["group"])
-        width = len(str(len(t["positions"])))
         first = f"f_{t['positions'][0]}"
-        for k, pid in enumerate(t["positions"]):
+        for pid in t["positions"]:
             f = pl.col(f"f_{pid}")
             parts.append(top.select(
                 "elementId",
                 pl.lit(t["label"]).alias("Track"),
-                # numbered so the plots keep the path's order
-                pl.lit(f"{k + 1:0{width}d}. {steps[pid]}").alias("Condition"),
+                # the path's order is declared on the axis (pf-design-plots.lib.tengo)
+                pl.lit(steps[pid]).alias("Condition"),
                 quality(t["label"]),
                 f.alias("Frequency"),
                 pl.when((f > 0) & (pl.col(first) > 0)).then((f / pl.col(first)).log(2))
