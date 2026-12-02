@@ -122,10 +122,32 @@ bubbleColumns := func(abundanceSpec, tracks) {
 	}
 }
 
+// The paths the control scatter draws on: those holding the end point of a score with controls,
+// as design_plots.py places each score's rows.
+controlTracks := func(plan) {
+	on := {}
+	for s in plan.scores {
+		if len(s.controls) == 0 || len(s.path) == 0 {
+			continue
+		}
+		end := s.path[len(s.path) - 1]
+		for t in plan.tracks {
+			for pid in t.positions {
+				if pid == end && is_undefined(on[t.label]) {
+					on[t.label] = true
+				}
+			}
+		}
+	}
+	return len(on)
+}
+
 // Control scatter: every clone's target enrichment against its highest control, by score. The
 // path axis beside it, facetted as the other plots are: an arm with no line of its own holds
-// several end points on one path, so the two do not always say the same thing.
-controlColumns := func(abundanceSpec, tracks) {
+// several end points on one path, so the two do not always say the same thing. Only where the
+// scatter has two paths to tell apart.
+controlColumns := func(abundanceSpec, plan) {
+	tracks := controlTracks(plan)
 	toPlot := { "pl7.app/toPlot": "true" }
 	axes := [
 		{ column: "elementId", spec: abundanceSpec.axesSpec[1] },
@@ -163,6 +185,7 @@ export ll.toStrict({
 	PATH_AXIS: PATH_AXIS,
 	SCORE_AXIS: SCORE_AXIS,
 	roundOrder: roundOrder,
+	controlTracks: controlTracks,
 	freqColumns: freqColumns,
 	bubbleColumns: bubbleColumns,
 	controlColumns: controlColumns

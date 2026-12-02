@@ -291,7 +291,7 @@ designBody := func(args) {
 	// The control scatter only when some score has controls
 	for s in plan.scores {
 		if len(s.controls) > 0 {
-			outputs.controlScatterPf = importPlot("plot_control.csv", pfDesignPlots.controlColumns(abundanceSpec, len(plan.tracks)))
+			outputs.controlScatterPf = importPlot("plot_control.csv", pfDesignPlots.controlColumns(abundanceSpec, plan))
 			break
 		}
 	}
