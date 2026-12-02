@@ -109,6 +109,29 @@ function controlsOf(ticks: string[]) {
 const tick = (tensor: string, end: string) => controlKey(tensor, posKey([end]));
 const bRounds = [1, 2, 3, 4].map((r) => `conc_nM 250: round ${r} vs round 0`);
 
+describe("arms", () => {
+  test("two unlabeled trajectories share a display group but not an arm", () => {
+    const design = readDesign(
+      {
+        ...empty,
+        trajectories: {
+          "trajectory:A": { positions: [["A0"], ["A1"]], pieceOf: [null, null] },
+          "trajectory:B": { positions: [["B0"], ["B1"]], pieceOf: [null, null] },
+        },
+      },
+      D,
+      "Campaign",
+    )!;
+    const plan = buildPlan(design, { controlEnds: [], targetPieces: {} }, label).plan!;
+    expect(plan.scores.map((s) => s.group)).toEqual(["path", "path"]);
+    const [a, b] = plan.scores.map((s) => s.armId);
+    expect(a).not.toBe(b);
+    // each path's comparisons and track carry its own arm
+    expect(plan.comparisons.map((c) => c.armId)).toEqual([a, b]);
+    expect(plan.tracks.map((t) => t.armId)).toEqual([a, b]);
+  });
+});
+
 describe("identity", () => {
   test("a design is its pool address, and the plan carries it", () => {
     const plan = buildPlan(armsWithAHistory, { controlEnds: [], targetPieces: {} }, label).plan!;

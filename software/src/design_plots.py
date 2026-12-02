@@ -51,11 +51,17 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
     # parallel line lands on one tick instead of one tick per line. The piece names the facet.
     steps = {p["id"]: p.get("step") or p.get("name") or p["label"] for p in plan["positions"]}
 
+    # Which arm a comparison, score, track or arm entry belongs to. Its display group repeats
+    # across analyses (two unlabeled trajectories are both "path"); armId does not. Plans written
+    # before armId existed fall back to the display group.
+    def arm_of(x: dict) -> str:
+        return x.get("armId") or x.get("group") or x.get("name") or x["arm"]
+
     # Top clones per arm, as enrichment.py picks them for the whole run: ranked by the best step
     # of the arm's end points, each judged against its own cutoff. An arm with no end point of its
     # own falls back to its comparisons and the run's cutoff.
-    def top_of(group: str) -> pl.DataFrame:
-        scores = [s for s in plan["scores"] if s.get("group", s["arm"]) == group]
+    def top_of(arm: str) -> pl.DataFrame:
+        scores = [s for s in plan["scores"] if arm_of(s) == arm]
         if scores:
             cols = [f"{s['id']}_max" for s in scores]
             over = pl.any_horizontal([
@@ -63,7 +69,7 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
                 for s in scores
             ])
         else:
-            cols = [c["id"] for c in plan["comparisons"] if c["group"] == group]
+            cols = [c["id"] for c in plan["comparisons"] if arm_of(c) == arm]
             if not cols:
                 return res.head(0)
             over = pl.max_horizontal([pl.col(c) for c in cols]) >= args.enrichment_threshold
@@ -96,7 +102,7 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
 
     parts = []
     for t in plan.get("tracks", []):
-        top = top_of(t["group"])
+        top = top_of(arm_of(t))
         first = f"f_{t['positions'][0]}"
         for pid in t["positions"]:
             f = pl.col(f"f_{pid}")
@@ -119,9 +125,9 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
     # Classic mode keeps it to the columns and the control scatter, and so does this. Two kinds
     # of it: a sibling fraction, which is a control comparison, and a whole arm whose end points
     # were all ticked as controls, whose comparisons are ordinary steps of that arm.
-    control_arms = {a["name"] for a in plan.get("arms", []) if a["role"] == "control"}
+    control_arms = {arm_of(a) for a in plan.get("arms", []) if a["role"] == "control"}
     plotted = [c for c in plan["comparisons"]
-               if c["kind"] != "control" and c["group"] not in control_arms]
+               if c["kind"] != "control" and arm_of(c) not in control_arms]
     # Grouped by the same paths as the frequency plots. A comparison belongs to every path holding
     # both its ends, so a step the parallel lines share is drawn in each of them, as that step's
     # frequency is. Failing that, to the paths holding its numerator: a preference comparison is
@@ -133,7 +139,7 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
         both = [t["label"] for t in tracks
                 if c["num"] in t["positions"] and c["den"] in t["positions"]]
         num = [t["label"] for t in tracks if c["num"] in t["positions"]]
-        arm = [t["label"] for t in tracks if t["group"] == c["group"]]
+        arm = [t["label"] for t in tracks if arm_of(t) == arm_of(c)]
         return both or num or arm or [c["group"]]
 
     per_track: dict[str, list[dict]] = {}
@@ -142,7 +148,7 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
             per_track.setdefault(label, []).append(c)
 
     parts = []
-    tops = {g: top_of(g) for g in dict.fromkeys(c["group"] for c in plotted)}
+    tops = {a: top_of(a) for a in dict.fromkeys(arm_of(c) for c in plotted)}
     for label, drawn in per_track.items():
         # The arm prefix is redundant under a tab that already names the arm, but only the whole
         # label is unique: a trunk comparison and an arm's can name the same two rounds. Dropped
@@ -151,7 +157,7 @@ def write_plots(args, plan: dict, res: pl.DataFrame) -> None:
         if len(set(short.values())) < len(drawn):
             short = {c["id"]: c["label"] for c in drawn}
         for c in drawn:
-            parts.append(tops[c["group"]].select(
+            parts.append(tops[arm_of(c)].select(
                 "elementId",
                 pl.lit(short[c["id"]]).alias("Comparison"),
                 pl.lit(label).alias("Track"),

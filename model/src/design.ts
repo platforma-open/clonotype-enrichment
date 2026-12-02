@@ -273,7 +273,7 @@ export type PlanPosition = {
 };
 /** One trajectory of the comparison, for the frequency plots: its positions in order, and the
  *  comparison group (arm) it belongs to. */
-export type PlanTrack = { label: string; group: string; positions: string[] };
+export type PlanTrack = { label: string; group: string; armId: string; positions: string[] };
 export type PlanComparison = {
   id: string;
   /** What this comparison is, as its two sample sets. `id` is a running number, so it moves when
@@ -285,6 +285,9 @@ export type PlanComparison = {
   label: string;
   /** Column group in the results: "Trunk", an arm's split name, or "Controls". */
   group: string;
+  /** The arm this belongs to, unique across the analyses of one plan. `group` is only its display
+   *  name, which two analyses can share ("path" for two unlabeled trajectories). */
+  armId: string;
   kind: "step" | "preference" | "check" | "control";
   num: string;
   den: string;
@@ -296,6 +299,8 @@ export type PlanScore = {
   arm: string;
   /** Display name of the arm. */
   group: string;
+  /** See PlanComparison.armId. */
+  armId: string;
   target: string;
   controls: string[];
   /** Step comparisons along this end point's own path, for its Max Log2FC. */
@@ -314,7 +319,14 @@ export type PlanScore = {
   /** A control comparison's own cutoff, by comparison id, where its end point carries one. */
   controlThresholds?: Record<string, number>;
 };
-export type PlanArm = { split: string; name: string; role: "target" | "control"; score?: string };
+export type PlanArm = {
+  split: string;
+  name: string;
+  /** See PlanComparison.armId. */
+  armId: string;
+  role: "target" | "control";
+  score?: string;
+};
 /** One end point of the comparison, control or not: what the settings offer to tick.
  *  `comparison` names its own comparison, so the settings can offer the end points of one panel
  *  together: a control only ever subtracts within the comparison it sits in. An end
@@ -483,7 +495,7 @@ function planTensor(
     const t = trunk.trajectory;
     const anchorIdx = t.positions.findIndex((p) => baseline && posKey(p) === posKey(baseline));
     const start = t.positions[0];
-    const g: Group = { group: "Trunk", prefix: "" };
+    const g: Group = { group: "Trunk", prefix: "", id: `${tensorId}#trunk` };
     for (let i = 1; i <= anchorIdx; i++) b.step(g, t.positions[i], start);
     for (let i = 0; i <= anchorIdx; i++) b.preference(g, t, i);
   }
@@ -532,6 +544,7 @@ function planTensor(
   // Comparison labels in an arm start with the arm's derived name; the column group is that name.
   const groupOf = (arm: ArmIn): Group => ({
     group: arm.name || arm.split,
+    id: `${tensorId}#${arm.split}`,
     prefix: names.derived && arm.name ? `${arm.name}: ` : "",
   });
   for (const arm of arms) {
@@ -625,6 +638,7 @@ function planTensor(
     armOut.push({
       split: arm.split,
       name: g.group,
+      armId: g.id,
       role: controls === ends.length && ends.length > 0 ? "control" : "target",
     });
     for (const e of ends) {
@@ -674,6 +688,7 @@ function planTensor(
         name,
         arm.split,
         g.group,
+        g.id,
         target,
         controls,
         // the end point's own comparison counts towards its Max Log2FC, and `score` dedupes
@@ -702,7 +717,7 @@ function planTensor(
   // single path.
   const tracks: PlanTrack[] = [];
   for (const arm of arms) {
-    const group = groupOf(arm).group;
+    const { group, id: armId } = groupOf(arm);
     const name = tensor.type === "trajectory" ? "Path" : group;
     const pathsOf: { positions: Position[]; t?: TrajectoryTensor }[] = arm.segments.length
       ? arm.segments.map((s) => ({ positions: s.trajectory.positions, t: s.trajectory }))
@@ -713,7 +728,7 @@ function planTensor(
       let label =
         pathsOf.length > 1 ? `${name} · ${endOf(arm.split, t, live[live.length - 1]!)}` : name;
       if (tracks.some((t) => t.label === label)) label = `${label} (${tracks.length + 1})`;
-      tracks.push({ label, group, positions: live.map((p) => b.pos(p)) });
+      tracks.push({ label, group, armId, positions: live.map((p) => b.pos(p)) });
     }
   }
 
@@ -884,7 +899,7 @@ function mergePlans(plans: Plan[]): Plan {
 }
 
 /** Column group of a comparison and the start of its label. */
-type Group = { group: string; prefix: string };
+type Group = { group: string; prefix: string; id: string };
 
 class PlanBuilder {
   positions: PlanPosition[] = [];
@@ -943,7 +958,16 @@ class PlanBuilder {
     if (this.labels.has(text)) text = `${text} (${id})`;
     this.labels.add(text);
     const key = `${posKey(num)}/${posKey(den)}`;
-    this.comparisons.push({ id, key, label: text, group: g.group, kind, num: n, den: d });
+    this.comparisons.push({
+      id,
+      key,
+      label: text,
+      group: g.group,
+      armId: g.id,
+      kind,
+      num: n,
+      den: d,
+    });
     return id;
   }
 
@@ -989,6 +1013,7 @@ class PlanBuilder {
     label: string,
     arm: string,
     group: string,
+    armId: string,
     target: string,
     controls: string[],
     steps: string[],
@@ -1004,6 +1029,7 @@ class PlanBuilder {
       label,
       arm,
       group,
+      armId,
       target,
       controls: [...new Set(controls)],
       steps: [...new Set(steps)],
