@@ -719,8 +719,10 @@ function planTensor(
   for (const arm of arms) {
     const { group, id: armId } = groupOf(arm);
     const name = tensor.type === "trajectory" ? "Path" : group;
-    const pathsOf: { positions: Position[]; t?: TrajectoryTensor }[] = arm.segments.length
-      ? arm.segments.map((s) => ({ positions: s.trajectory.positions, t: s.trajectory }))
+    // the segments the comparisons keep: a fraction not chosen as the target has no path
+    const segs = arm.segments.filter((s) => !dropped.has(s));
+    const pathsOf: { positions: Position[]; t?: TrajectoryTensor }[] = segs.length
+      ? segs.map((s) => ({ positions: s.trajectory.positions, t: s.trajectory }))
       : [{ positions: [...(baseline ? [baseline] : []), ...arm.firstPositions] }];
     for (const { positions: ps, t } of pathsOf) {
       const live = ps.filter((p) => p.length);

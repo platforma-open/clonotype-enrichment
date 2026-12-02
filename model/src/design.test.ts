@@ -132,6 +132,51 @@ describe("arms", () => {
   });
 });
 
+describe("target fraction", () => {
+  test("the fraction not chosen has no path in the frequency plots", () => {
+    const design = readDesign(
+      {
+        ...empty,
+        trajectories: {
+          "trajectory:HI": {
+            positions: [["IN"], ["R1"], ["HI"]],
+            pieceOf: [null, null, "partition:P"],
+          },
+          "trajectory:LO": {
+            positions: [["IN"], ["R1"], ["LO"]],
+            pieceOf: [null, null, "partition:P"],
+          },
+        },
+        partitions: { "partition:P": { material: "P", positions: [["HI"], ["LO"]] } },
+        panels: {
+          "panel:IN": {
+            anchor: { material: "IN", reads: ["IN"] },
+            arms: [
+              {
+                material: "a",
+                positions: [["R1"]],
+                trajectories: ["trajectory:HI", "trajectory:LO"],
+              },
+            ],
+          },
+        },
+      },
+      D,
+      "Campaign",
+    )!;
+    const { plan } = buildPlan(
+      design,
+      { controlEnds: [], targetPieces: { "partition:P": posKey(["HI"]) } },
+      label,
+    );
+    const ends = plan!.tracks.map((t) => {
+      const last = t.positions[t.positions.length - 1];
+      return plan!.positions.find((p) => p.id === last)!.label;
+    });
+    expect(ends).toEqual(["HI"]);
+  });
+});
+
 describe("identity", () => {
   test("a design is its pool address, and the plan carries it", () => {
     const plan = buildPlan(armsWithAHistory, { controlEnds: [], targetPieces: {} }, label).plan!;
