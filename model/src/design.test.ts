@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ExperimentDesignData } from "@platforma-sdk/model";
 import { describe, expect, test } from "vitest";
-import { comparisonOptions, readDesign } from "./design";
+import { buildPlan, comparisonOptions, controlKey, posKey, readDesign } from "./design";
 
 const label = (ids: string[]) => ids.join(" + ");
 
@@ -69,5 +71,88 @@ describe("comparisonOptions", () => {
 
   test("a design that is not there yet is not read at all", () => {
     expect(readDesign(undefined, "D", "Campaign")).toBeUndefined();
+  });
+});
+
+/** One library panned in three arms, A then sorted at two gates, as Samples & Data derives it: a
+ *  panel over the library (A ending at both gates, B, C) and a panel over A's last round. */
+const armsWithAHistory = readDesign(
+  JSON.parse(
+    readFileSync(join(import.meta.dirname, "fixtures/arms-with-a-history.design.json"), "utf8"),
+  ) as ExperimentDesignData,
+  "D",
+  "Campaign",
+)!;
+
+/** Each score's label with the labels of the comparisons it takes as controls. */
+function controlsOf(ticks: string[]) {
+  const plan = buildPlan(armsWithAHistory, { controlEnds: ticks, targetPieces: {} }, label).plan!;
+  const name = (id: string) => plan.comparisons.find((c) => c.id === id)!.label;
+  return Object.fromEntries(plan.scores.map((s) => [s.label, s.controls.map(name)]));
+}
+const tick = (tensor: string, end: string) => controlKey(tensor, posKey([end]));
+const bRounds = [1, 2, 3, 4].map((r) => `conc_nM 250: round ${r} vs round 0`);
+
+describe("controls", () => {
+  test("a gate ticked in its sort is the control of the other gate, from where they part", () => {
+    expect(controlsOf([tick("panel:A_R4", "A_edge")])).toEqual({
+      "Overall Log2FC, conc_nM 5 · edge (from round 0)": [],
+      "Overall Log2FC, conc_nM 5 · generous (from round 0)": [],
+      "Overall Log2FC, conc_nM 250 (from round 0)": [],
+      "Overall Log2FC, conc_nM 1 (from round 0)": [],
+      "Overall Log2FC, generous (from round 4)": ["edge: round 5 vs round 4"],
+    });
+  });
+
+  test("an end point ticked beside a target of its arm counts against no other arm", () => {
+    expect(controlsOf([tick("panel:LIB", "A_edge")])).toEqual({
+      "Overall Log2FC, conc_nM 5 · generous (from round 0)": [],
+      "Overall Log2FC, conc_nM 250 (from round 0)": [],
+      "Overall Log2FC, conc_nM 1 (from round 0)": [],
+      "Overall Log2FC, edge (from round 4)": [],
+      "Overall Log2FC, generous (from round 4)": [],
+    });
+  });
+
+  test("an arm with every end point ticked counts against the other arms", () => {
+    expect(controlsOf([tick("panel:LIB", "B_R4")])).toEqual({
+      "Overall Log2FC, conc_nM 5 · edge (from round 0)": bRounds,
+      "Overall Log2FC, conc_nM 5 · generous (from round 0)": bRounds,
+      "Overall Log2FC, conc_nM 1 (from round 0)": bRounds,
+      "Overall Log2FC, edge (from round 4)": [],
+      "Overall Log2FC, generous (from round 4)": [],
+    });
+  });
+
+  test("a tick stored without its comparison holds in every comparison of the end point", () => {
+    expect(controlsOf([posKey(["A_edge"])])).toEqual({
+      "Overall Log2FC, conc_nM 5 · generous (from round 0)": [],
+      "Overall Log2FC, conc_nM 250 (from round 0)": [],
+      "Overall Log2FC, conc_nM 1 (from round 0)": [],
+      "Overall Log2FC, generous (from round 4)": ["edge: round 5 vs round 4"],
+    });
+  });
+
+  test("an end point scored in two comparisons gets a column of its own in each", () => {
+    const plan = buildPlan(armsWithAHistory, { controlEnds: [], targetPieces: {} }, label).plan!;
+    const gen = plan.scores.filter((s) => s.end === posKey(["A_gen"])).map((s) => s.column);
+    expect(gen).toEqual([
+      controlKey("panel:LIB", posKey(["A_gen"])),
+      controlKey("panel:A_R4", posKey(["A_gen"])),
+    ]);
+    const b = plan.scores.find((s) => s.end === posKey(["B_R4"]))!;
+    expect(b.column).toBe(b.end);
+  });
+
+  test("each comparison offers its own end points, under where it measures from", () => {
+    const plan = buildPlan(armsWithAHistory, { controlEnds: [], targetPieces: {} }, label).plan!;
+    expect(plan.ends.map((e) => [e.comparison, e.name])).toEqual([
+      ["from round 0", "conc_nM 5 · edge"],
+      ["from round 0", "conc_nM 5 · generous"],
+      ["from round 0", "conc_nM 250 · round 4"],
+      ["from round 0", "conc_nM 1 · round 4"],
+      ["from round 4", "edge · round 5"],
+      ["from round 4", "generous · round 5"],
+    ]);
   });
 });

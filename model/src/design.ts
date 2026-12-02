@@ -240,9 +240,10 @@ function panelSummary(design: Design, t: PanelTensor): string {
 // ---------------------------------------------------------------------------
 
 export type DesignChoices = {
-  /** End point keys (see posKey) the user marked as controls. An arm can hold several end
-   *  points, and a design can want one of them as the control of another, as a sort reads its
-   *  low gate against its high one, so the choice is per end point rather than per arm. */
+  /** End points the user marked as controls, each in one comparison (see controlKey). An arm
+   *  can hold several end points, and a design can want one of them as the control of another, as
+   *  a sort reads its low gate against its high one, so the choice is per end point rather than
+   *  per arm. Ticking every end point of an arm makes it a control arm. */
   controlEnds: string[];
   /** Partition tensor id -> key of the chosen target piece (see posKey). */
   targetPieces: Record<string, string>;
@@ -293,6 +294,9 @@ export type PlanScore = {
   path: string[];
   /** posKey of the end point, the key its own settings are stored under. */
   end: string;
+  /** What the exported columns' domain names this score by: its end point, or, where the end
+   *  point is scored in two comparisons, the end point in this one (see controlKey). */
+  column?: string;
   /** What names this end point apart from the others: its arm, then where it ends. */
   endName: string;
   /** Set only where this end point's cutoff differs from the run's. */
@@ -302,9 +306,18 @@ export type PlanScore = {
 };
 export type PlanArm = { split: string; name: string; role: "target" | "control"; score?: string };
 /** One end point of the comparison, control or not: what the settings offer to tick.
- *  `comparison` is what its own comparison holds still, so the settings can offer the end points
- *  of one panel together: a control only ever subtracts within the comparison it sits in. */
-export type PlanEnd = { end: string; name: string; role: "target" | "control"; comparison: string };
+ *  `comparison` names its own comparison, so the settings can offer the end points of one panel
+ *  together: a control only ever subtracts within the comparison it sits in. An end
+ *  point in two comparisons is offered in each, and `key` (see controlKey) is the tick for one. */
+export type PlanEnd = {
+  end: string;
+  key: string;
+  name: string;
+  role: "target" | "control";
+  comparison: string;
+  /** Tensor id of the comparison, which groups the end points where two share a name. */
+  tensor: string;
+};
 export type TargetQuestion = {
   partition: string;
   label: string;
@@ -333,6 +346,9 @@ export type PlanResult = {
 
 /** Kept under this block's own name because its stored choices are filed under these keys. */
 export const posKey = designPositionKey;
+
+/** The stored tick of an end point as a control in one comparison (tensor id). */
+export const controlKey = (tensor: string, end: string) => `${tensor} ${end}`;
 
 type Segment = {
   trajectory: TrajectoryTensor;
@@ -373,11 +389,6 @@ function planTensor(
 
   const names = new Names(design, label);
   const b = new PlanBuilder(design, names);
-  // What tells this comparison from the others in the plan: what it holds still, else how wide it
-  // is. The settings group the end points by it.
-  const comparison =
-    names.path(tensor) || (tensor.type === "panel" ? panelSummary(design, tensor) : "Path");
-
   // Collect arms as (split, display name, segments)
   type ArmIn = { split: string; name: string; segments: Segment[]; firstPositions: Position[] };
   const arms: ArmIn[] = [];
@@ -569,14 +580,29 @@ function planTensor(
   }
 
   // Scores
+  // What tells this comparison from the others in the plan, which the settings group the end
+  // points under: where it measures from, as the score labels say it, else what it holds still.
+  const comparison = baseline
+    ? `from ${names.pos(baseline)}`
+    : names.path(tensor) || (tensor.type === "panel" ? panelSummary(design, tensor) : "Path");
   const controlSet = new Set(choices.controlEnds);
-  const isControl = (e: { end: Position }) => controlSet.has(posKey(e.end));
-  // Every step along a control end point's own path, pooled with the others: a sequence counts as
-  // a hit only where it beat the best of them.
+  // A tick belongs to this comparison only. A bare end key is how ticks were stored before, and
+  // still counts in every comparison the end point is in.
+  const isControl = (e: { end: Position }) =>
+    controlSet.has(controlKey(tensorId, posKey(e.end))) || controlSet.has(posKey(e.end));
+  // Only an arm whose every end point is ticked is a control arm. A ticked end point in an arm that
+  // still holds a target is a control of its siblings only, and the comparison of the point where
+  // they part already reads it against them; its path is the target arm's own history.
+  const isControlArm = (split: string) => {
+    const ends = armEnds.filter((e) => e.split === split);
+    return ends.length > 0 && ends.every(isControl);
+  };
+  // Every step along a control arm's path, pooled with the others: a sequence counts as a hit only
+  // where it beat the best of them.
   // Which control end point each control comparison speaks for, so the end point's own cutoff can
   // follow it into the specificity classes. A sibling fraction is registered where it is made.
   const controlEndOf = new Map<string, string>();
-  for (const e of armEnds.filter(isControl))
+  for (const e of armEnds.filter((e) => isControl(e) && isControlArm(e.split)))
     for (const id of e.steps) if (b.kindOf(id) === "step") controlEndOf.set(id, posKey(e.end));
   const controlIds = [...controlEndOf.keys()];
   const armOut: PlanArm[] = [];
@@ -595,9 +621,11 @@ function planTensor(
       if (isControl(e)) {
         endOut.push({
           end: posKey(e.end),
+          key: controlKey(tensorId, posKey(e.end)),
           name: endName(g.group, where),
           role: "control",
           comparison,
+          tensor: tensorId,
         });
         continue;
       }
@@ -647,9 +675,11 @@ function planTensor(
       );
       endOut.push({
         end: posKey(e.end),
+        key: controlKey(tensorId, posKey(e.end)),
         name: endName(g.group, where),
         role: "target",
         comparison,
+        tensor: tensorId,
       });
       armOut[armOut.length - 1]!.score ??= sid;
     }
@@ -761,6 +791,12 @@ function mergePlans(plans: Plan[]): Plan {
     return once(samples ? `${text} (${samples})` : withBase, id);
   };
 
+  // An end point scored in two comparisons would give both scores one domain, and one would replace
+  // the other; only those carry their comparison, so every other column keeps the domain it had.
+  const scoredIn = new Map<string, number>();
+  for (const plan of plans)
+    for (const s of plan.scores) scoredIn.set(s.end, (scoredIn.get(s.end) ?? 0) + 1);
+
   for (const plan of plans) {
     const position = new Map<string, string>();
     for (const p of plan.positions) {
@@ -792,10 +828,16 @@ function mergePlans(plans: Plan[]): Plan {
     for (const s of plan.scores) {
       const id = `s${scores.length + 1}`;
       const target = comparison.get(s.target)!;
+      const den = comparisons.find((c) => c.id === target)!.den;
+      // Each comparison names its arms by what tells them apart there, so two scores of one end
+      // point can read alike while measuring from different points. Several comparisons say where.
+      const from = positions.find((p) => p.id === den)?.name;
+      const text = plans.length > 1 && from ? `${s.label} (from ${from})` : s.label;
       scores.push({
         ...s,
         id,
-        label: scoreLabel(s.label, comparisons.find((c) => c.id === target)!.den, s.end, id),
+        label: scoreLabel(text, den, s.end, id),
+        column: scoredIn.get(s.end)! > 1 ? controlKey(plan.comparison, s.end) : s.end,
         target,
         controls: s.controls.map((c) => comparison.get(c)!),
         steps: s.steps.map((c) => comparison.get(c)!),
@@ -803,7 +845,7 @@ function mergePlans(plans: Plan[]): Plan {
       });
     }
     arms.push(...plan.arms);
-    for (const e of plan.ends) if (!ends.some((x) => x.end === e.end)) ends.push(e);
+    ends.push(...plan.ends);
     for (const t of plan.tracks)
       tracks.push({
         ...t,

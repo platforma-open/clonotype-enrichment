@@ -27,14 +27,30 @@ const { view, setDesignData, planOutdated } = useDesignPlan();
 
 /** One checkbox per end point, control or not, so a control can be unticked again. A control only
  *  subtracts within its own comparison, so the end points are offered one comparison at a time;
- *  two panels over separate material would otherwise read as one list of interchangeable ticks. */
+ *  two panels over separate material would otherwise read as one list of interchangeable ticks.
+ *  An end point in two comparisons gets a tick in each, and each tick holds for its own. */
 const ends = computed(() => view.value?.plan?.ends ?? []);
 const endGroups = computed(() => {
-  const groups = new Map<string, { value: string; label: string }[]>();
-  for (const { end, name, comparison } of ends.value)
-    groups.set(comparison, [...(groups.get(comparison) ?? []), { value: end, label: name }]);
-  return [...groups].map(([name, options]) => ({ name, options }));
+  type Group = { tensor: string; name: string; options: { value: string; label: string }[] };
+  const groups = new Map<string, Group>();
+  for (const { key, name, comparison, tensor } of ends.value) {
+    const group = groups.get(tensor) ?? { tensor, name: comparison, options: [] };
+    group.options.push({ value: key, label: name });
+    groups.set(tensor, group);
+  }
+  return [...groups.values()];
 });
+/** A cutoff is the end point's own, whichever comparisons it is in, so it is asked once, as a
+ *  control's where it is a control in any of them. */
+const cutoffEnds = computed(() =>
+  ends.value
+    .filter((e, i) => ends.value.findIndex((x) => x.end === e.end) === i)
+    .map((e) =>
+      ends.value.some((x) => x.end === e.end && x.role === "control")
+        ? { ...e, role: "control" as const }
+        : e,
+    ),
+);
 
 const controlEnds = computed({
   get: () => app.model.data.designControlEnds ?? [],
@@ -109,12 +125,15 @@ const questions = computed(() => view.value?.questions ?? []);
         calculates enrichment for each one independently and takes the
         <strong>maximum value</strong> found across all controls. A sequence that clears the control
         cutoff there is called non-specific; the enrichment numbers themselves are left as they are,
-        so you can see both what a sequence did and whether its controls explain it.
+        so you can see both what a sequence did and whether its controls explain it.<br /><br />
+        Ticking every end point of an arm makes the arm a control for the other arms. Ticking one
+        end point of an arm that still holds a target makes it a control of its sibling end points
+        only, read from where they part.
       </template>
     </PlBtnGroup>
     <PlCheckboxGroup
       v-for="group in controlMode === 'pooled' ? endGroups : []"
-      :key="group.name"
+      :key="group.tensor"
       v-model="controlEnds"
       :options="group.options"
       :label="endGroups.length > 1 ? `Control end points, ${group.name}` : 'Control end points'"
@@ -163,7 +182,7 @@ const questions = computed(() => view.value?.questions ?? []);
   <EnrichmentThreshold v-if="thresholdMode === 'global'" />
   <template v-else>
     <PlNumberField
-      v-for="e in ends"
+      v-for="e in cutoffEnds"
       :key="e.end"
       :model-value="
         app.model.data.designThresholds?.[e.end] ??
