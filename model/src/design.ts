@@ -16,10 +16,9 @@ import {
   designGroupName,
   designPositionKey,
   designTensor,
-  designTensorIds,
+  designTensorKeys,
   designTensorLabel,
   EXPERIMENT_DESIGN_SCHEMA_VERSION,
-  parseDesignTensorId,
   type DesignLabelColumn,
   type DesignPanel,
   type DesignPanelArm,
@@ -87,14 +86,13 @@ export function readDesign(
 ): Design | undefined {
   if (data?.schemaVersion !== SUPPORTED_SCHEMA_VERSION) return undefined;
   const design: Design = { designId, name, tensors: {}, labels: {}, data };
-  for (const id of designTensorIds(designId, data)) {
-    const tensor = designTensor(data, id);
+  for (const key of designTensorKeys(data)) {
+    const tensor = designTensor(data, key);
     if (tensor === undefined) continue;
-    const key = parseDesignTensorId(id);
     // this block keys its map by the tensor's own id; a design has one recurrence and so
     // gives it none
     const at = key.type === "recurrence" ? "recurrence" : key.tensor;
-    const label = designTensorLabel(data, id);
+    const label = designTensorLabel(data, key);
     design.tensors[at] = label ? { ...tensor, label } : tensor;
     if (label) design.labels[at] = label;
   }
@@ -211,8 +209,8 @@ export type ComparisonOption = { value: string; label: string; kind: "panel" | "
 export function comparisonOptions(design: Design, label: Labeler): ComparisonOption[] {
   const names = new Names(design, label);
   const out: ComparisonOption[] = [];
-  for (const analysis of designAnalyses(design.designId, design.data)) {
-    const head = parseDesignTensorId(analysis.tensors[0]!);
+  for (const analysis of designAnalyses(design.data)) {
+    const head = analysis.tensors[0]!;
     if (head.type === "panel") {
       const panel = design.tensors[head.tensor];
       if (panel?.type !== "panel") continue;

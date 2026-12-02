@@ -71,6 +71,20 @@ describe("comparisonOptions", () => {
     ).toEqual([]);
   });
 
+  test("files each tensor under its own id, and the recurrence under its type", () => {
+    const design = readDesign(
+      { ...panelled, recurrence: { positions: [["IN"], ["R1"]] } },
+      D,
+      "Campaign",
+    );
+    expect(Object.keys(design!.tensors).sort()).toEqual([
+      "panel:IN",
+      "recurrence",
+      "trajectory:NEG",
+      "trajectory:R2",
+    ]);
+  });
+
   test("a design that is not there yet is not read at all", () => {
     expect(readDesign(undefined, D, "Campaign")).toBeUndefined();
   });
