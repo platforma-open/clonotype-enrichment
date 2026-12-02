@@ -1,4 +1,4 @@
-import type { ColumnUniversalId, ColumnValueId } from "@platforma-sdk/model";
+import type { ColumnUniversalId, ColumnValueId, PlRef } from "@platforma-sdk/model";
 
 /** Read-depth normalization applied before abundances are compared. */
 export type DownsamplingParameters = {
@@ -96,6 +96,20 @@ export type BlockParams = {
   enrichmentThreshold?: number;
   pseudoCount?: number;
   additionalEnrichmentExports?: string[];
+
+  // Experiment design: the design picked over the input, the choices made on it, and the plan the
+  // model builds from them. `designRef` is a PlRef and the plan names the design by its result-pool
+  // id, so applying a template repoints both. The plan travels for the reason
+  // `clonotypeAbundanceRef` does: the args read it, and only the window writes it.
+  inputMode?: "dataset" | "design";
+  designRef?: PlRef;
+  designControlMode?: "none" | "pooled";
+  designControlEnds?: string[];
+  designTargetPieces?: Record<string, string>;
+  designThresholdMode?: "global" | "endpoint";
+  designThresholds?: Record<string, number>;
+  /** The model's `Plan`, opaque here: the kind cannot depend on the model that defines it. */
+  designPlan?: Record<string, unknown>;
 
   // Display naming.
   customBlockLabel?: string;

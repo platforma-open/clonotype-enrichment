@@ -378,6 +378,8 @@ const dataModel = new DataModelBuilder({ kind })
   // template, so every field the contract carries keeps its own default.
   .init(({ params }) => ({
     ...params,
+    // A plan this model exported (templateParams); the kind holds it opaque.
+    designPlan: params?.designPlan as Plan | undefined,
     customBlockLabel: params?.customBlockLabel ?? "",
     subtitleLabel: "",
     conditionOrder: params?.conditionOrder ?? [],
@@ -611,6 +613,16 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     enrichmentThreshold: data.enrichmentThreshold,
     pseudoCount: data.pseudoCount,
     additionalEnrichmentExports: data.additionalEnrichmentExports,
+
+    // The design, its choices and the plan, which the args read (see the kind's BlockParams).
+    inputMode: data.inputMode,
+    designRef: data.designRef,
+    designControlMode: data.designControlMode,
+    designControlEnds: data.designControlEnds,
+    designTargetPieces: data.designTargetPieces,
+    designThresholdMode: data.designThresholdMode,
+    designThresholds: data.designThresholds,
+    designPlan: data.designPlan,
 
     customBlockLabel: data.customBlockLabel,
   }))
