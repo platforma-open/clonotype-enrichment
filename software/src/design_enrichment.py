@@ -53,6 +53,8 @@ def main() -> None:
     ap.add_argument("--stats")
     ap.add_argument("--enrichment_threshold", type=float, default=2.0)
     ap.add_argument("--control_threshold", type=float, default=1.0)
+    # classic mode's cutoff for a control sequenced once (enrichment.py, PresentInNegControl)
+    ap.add_argument("--control_frequency_threshold", type=float, default=0.01)
     args = ap.parse_args()
 
     with open(args.plan) as f:
@@ -143,6 +145,13 @@ def main() -> None:
         path_exprs.append(
             (pl.max_horizontal(pairs) if pairs else pl.lit(None, pl.Float64)).alias(f"{s['id']}_max")
         )
+        # A control with no baseline counts by how often a clone is in it, as classic mode reads
+        # a control sequenced once.
+        if s.get("present"):
+            path_exprs.append(
+                pl.any_horizontal([freq[p] >= args.control_frequency_threshold for p in s["present"]])
+                .alias(f"{s['id']}_present")
+            )
     out = wide.select("elementId", *exprs, *path_exprs)
 
     # The same five numbers classic mode computes for its one target track, per end point. The
@@ -165,7 +174,7 @@ def main() -> None:
     if score_exprs:
         out = out.with_columns(score_exprs)
         out = out.with_columns(
-            [specificity(s, args) for s in plan["scores"] if s["controls"]]
+            [specificity(s, args) for s in plan["scores"] if has_control(s)]
         )
         out = out.with_columns(
             [
@@ -174,8 +183,9 @@ def main() -> None:
             ]
         )
 
-    # the per-path frequency is only there to judge quality against; the export does not read it
-    out.drop([f"{s['id']}_freq" for s in plan["scores"]], strict=False).sort("elementId").write_csv(
+    # the per-path frequency and presence only decide the classes; the export does not read them
+    internal = [f"{s['id']}_{k}" for s in plan["scores"] for k in ("freq", "present")]
+    out.drop(internal, strict=False).sort("elementId").write_csv(
         args.output
     )
 
@@ -217,6 +227,10 @@ def risen(value: pl.Expr) -> pl.Expr:
     return value.fill_null(0.0).clip(lower_bound=0.0)
 
 
+def has_control(s: dict) -> bool:
+    return bool(s["controls"] or s.get("present"))
+
+
 def specificity(s: dict, args) -> pl.Expr:
     """
     Binding Specificity for one end point, as enrichment.py classifies it: the end point's best
@@ -228,7 +242,7 @@ def specificity(s: dict, args) -> pl.Expr:
     in_ctrl = pl.any_horizontal([
         risen(pl.col(c)) >= cuts.get(c, args.control_threshold)
         for c in s["controls"]
-    ])
+    ] + ([pl.col(f"{s['id']}_present")] if s.get("present") else []))
     return (
         pl.when(hit & ~in_ctrl)
         .then(pl.lit("Antigen-Specific"))
@@ -260,7 +274,7 @@ def quality(out: pl.DataFrame, s: dict, threshold: float) -> pl.Expr:
     # The class classic mode overrides: a clone its specificity calls unenriched or a control's.
     not_binder = (
         pl.col(f"{s['id']}_spec").is_in(["Negative-Control", "Not-Enriched"])
-        if s["controls"]
+        if has_control(s)
         else pl.lit(False)
     )
     return (

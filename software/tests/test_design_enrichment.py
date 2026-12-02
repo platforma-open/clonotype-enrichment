@@ -50,3 +50,32 @@ def test_every_clone_filtered_out_still_finishes(tmp_path):
 def test_a_clone_left_after_filtering(tmp_path):
     counts = {("A", "e1"): 10, ("B", "e1"): 200, ("C", "e1"): 400, ("A", "e2"): 5, ("C", "e2"): 1}
     assert run(tmp_path, counts) == "false"
+
+
+def test_a_control_with_no_baseline_counts_by_frequency(tmp_path):
+    """One target step and a control sequenced once, ticked as a frequency control."""
+    plan = {
+        "positions": [{"id": f"p{i}", "samples": [s]} for i, s in ((1, "A"), (2, "B"), (3, "CTL"))],
+        "comparisons": [{"id": "c1", "num": "p2", "den": "p1"}],
+        "scores": [{"id": "s1", "target": "c1", "controls": [], "present": ["p3"],
+                    "steps": ["c1"], "path": ["p1", "p2"]}],
+    }
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    counts = {
+        ("A", "rises"): 10, ("B", "rises"): 1000,
+        ("A", "sticky"): 10, ("B", "sticky"): 1000, ("CTL", "sticky"): 500,
+        ("A", "flat"): 100, ("B", "flat"): 100, ("CTL", "flat"): 500,
+    }
+    rows = [f"{s},{e},{n}" for (s, e), n in counts.items()]
+    (tmp_path / "input.csv").write_text("sampleId,elementId,abundance\n" + "\n".join(rows) + "\n")
+    subprocess.run(
+        [sys.executable, os.path.join(SRC, "design_enrichment.py"), "--input", "input.csv",
+         "--plan", "plan.json", "--output", "out.csv", "--filtered_too_much", "ftm.txt",
+         "--control_frequency_threshold", "0.01"],
+        cwd=tmp_path, check=True,
+    )
+    lines = (tmp_path / "out.csv").read_text().splitlines()
+    header = lines[0].split(",")
+    assert "s1_present" not in header
+    spec = {r.split(",")[0]: r.split(",")[header.index("s1_spec")] for r in lines[1:]}
+    assert spec == {"rises": "Antigen-Specific", "sticky": "Non-Specific", "flat": "Negative-Control"}

@@ -318,6 +318,10 @@ export type PlanScore = {
   threshold?: number;
   /** A control comparison's own cutoff, by comparison id, where its end point carries one. */
   controlThresholds?: Record<string, number>;
+  /** Position ids of controls with no baseline to measure them against. A clone counts as present
+   *  in one where its frequency there reaches the run's control frequency cutoff, as classic mode
+   *  reads a control sequenced once. */
+  present?: string[];
 };
 export type PlanArm = {
   split: string;
@@ -339,6 +343,8 @@ export type PlanEnd = {
   comparison: string;
   /** Tensor id of the comparison, which groups the end points where two share a name. */
   tensor: string;
+  /** Nothing measures this end point, so it scores nothing and as a control is read by frequency. */
+  presence?: true;
 };
 export type TargetQuestion = {
   partition: string;
@@ -393,7 +399,8 @@ type Segment = {
  * position against its baseline, minus the highest enrichment of any control
  * comparison (negatives counted as 0). Controls are every comparison of the
  * control arms and, when the end position is a piece of a separation, the
- * other pieces against the same baseline.
+ * other pieces against the same baseline. A control arm of one sample with no baseline has no
+ * comparison, so it counts by frequency instead (see PlanScore.present).
  *
  * Where trajectories of one arm end in different pieces of the same
  * separation, the design cannot tell which piece is the target, so the user
@@ -509,6 +516,8 @@ function planTensor(
     i: number;
     steps: string[];
     path: string[];
+    /** No baseline: the arm's one sample and nothing it can be measured against. */
+    alone?: true;
   }[] = [];
   const armComparisons = new Map<string, string[]>();
   // What tells one end point from another: the arm it ran in, then the position it ends at. Either
@@ -554,7 +563,22 @@ function planTensor(
     if (segs.length === 0) {
       // An arm with nothing after its first material: compare each piece with the baseline
       for (const p of arm.firstPositions) {
-        if (!baseline) continue;
+        if (!baseline) {
+          // a control sequenced once off an unsequenced library still says what sticks anyway
+          if (p.length)
+            armEnds.push({
+              split: arm.split,
+              end: p,
+              base: p,
+              t: undefined as never,
+              i: -1,
+              steps: [],
+              // never scored, so it has no path to judge quality on
+              path: [],
+              alone: true,
+            });
+          continue;
+        }
         const id = b.step(g, p, baseline);
         if (id) ids.push(id);
         armEnds.push({
@@ -629,6 +653,9 @@ function planTensor(
   for (const e of armEnds.filter((e) => isControl(e) && isControlArm(e.split)))
     for (const id of e.steps) if (b.kindOf(id) === "step") controlEndOf.set(id, posKey(e.end));
   const controlIds = [...controlEndOf.keys()];
+  const present = armEnds
+    .filter((e) => e.alone && isControl(e) && isControlArm(e.split))
+    .map((e) => b.pos(e.end));
   const armOut: PlanArm[] = [];
   const endOut: PlanEnd[] = [];
   for (const arm of arms) {
@@ -643,14 +670,15 @@ function planTensor(
     });
     for (const e of ends) {
       const where = endOf(arm.split, e.t, e.end);
-      if (isControl(e)) {
+      if (isControl(e) || e.alone) {
         endOut.push({
           end: posKey(e.end),
           key: controlKey(tensorId, posKey(e.end)),
           name: endName(g.group, where),
-          role: "control",
+          role: isControl(e) ? "control" : "target",
           comparison,
           tensor: tensorId,
+          ...(e.alone && { presence: true as const }),
         });
         continue;
       }
@@ -698,6 +726,7 @@ function planTensor(
         endName(g.group, where),
         choices.thresholds?.[posKey(e.end)],
         controlThresholds,
+        present,
       );
       endOut.push({
         end: posKey(e.end),
@@ -876,6 +905,7 @@ function mergePlans(plans: Plan[]): Plan {
         }),
         steps: s.steps.map((c) => comparison.get(c)!),
         path: s.path.map((p) => position.get(p)!),
+        ...(s.present && { present: s.present.map((p) => position.get(p)!) }),
       });
     }
     arms.push(...plan.arms);
@@ -1024,6 +1054,7 @@ class PlanBuilder {
     endName: string,
     threshold?: number,
     controlThresholds?: Record<string, number>,
+    present: string[] = [],
   ) {
     const id = `s${this.scores.length + 1}`;
     this.scores.push({
@@ -1041,6 +1072,7 @@ class PlanBuilder {
       ...(threshold !== undefined && { threshold }),
       ...(controlThresholds !== undefined &&
         Object.keys(controlThresholds).length > 0 && { controlThresholds }),
+      ...(present.length > 0 && { present }),
     });
     return id;
   }

@@ -540,6 +540,10 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
         design:
           data.designPlan?.designId === designIdOf(data.designRef) ? data.designPlan : undefined,
         controlThreshold: data.antigenControlConfig.controlThreshold,
+        // only where some control is read by frequency, so other runs keep their exact args
+        ...(data.designPlan?.scores.some((s) => s.present) && {
+          controlFrequencyThreshold: data.antigenControlConfig.singleControlFrequencyThreshold,
+        }),
       }),
     };
   })

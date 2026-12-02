@@ -74,7 +74,7 @@ getColumns := func(abundanceSpec, plan, blockId, enrichmentThreshold) {
 				"pl7.app/table/visibility": "optional",
 				"pl7.app/format": ".2f"
 			})
-		if len(s.controls) > 0 {
+		if len(s.controls) > 0 || s.present != undefined {
 			add(s.id + "_spec", col, "String", "designSpecificity",
 				"Binding Specificity, " + group, group, 93200 - i, {
 					"pl7.app/table/visibility": "default",

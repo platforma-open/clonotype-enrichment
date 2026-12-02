@@ -172,6 +172,9 @@ planStructure := func(plan) {
 		if s.controlThresholds != undefined {
 			kept["controlThresholds"] = s.controlThresholds
 		}
+		if s.present != undefined {
+			kept["present"] = s.present
+		}
 		scores = append(scores, kept)
 	}
 	return { positions: positions, comparisons: comparisons, scores: scores }
@@ -234,6 +237,9 @@ designBody := func(args) {
 		arg("--stats").arg("stats.json").
 		arg("--enrichment_threshold").arg(string(args.enrichmentThreshold)).
 		arg("--control_threshold").arg(string(args.controlThreshold))
+	if !is_undefined(args.controlFrequencyThreshold) {
+		cmd = cmd.arg("--control_frequency_threshold").arg(string(args.controlFrequencyThreshold))
+	}
 	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args, abundanceSpec)
 	if clonotypeDefinitionFile != undefined {
 		cmd = cmd.addFile("clonotypeDefinition.csv", clonotypeDefinitionFile).

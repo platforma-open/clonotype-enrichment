@@ -44,7 +44,9 @@ const endGroups = computed(() => {
  *  control's where it is a control in any of them. */
 const cutoffEnds = computed(() =>
   ends.value
-    .filter((e, i) => ends.value.findIndex((x) => x.end === e.end) === i)
+    // a frequency control has no Log2FC to cut; its cutoff is the frequency one below
+    .filter((e) => !e.presence)
+    .filter((e, i, kept) => kept.findIndex((x) => x.end === e.end) === i)
     .map((e) =>
       ends.value.some((x) => x.end === e.end && x.role === "control")
         ? { ...e, role: "control" as const }
@@ -64,6 +66,20 @@ const controlThreshold = computed({
     (app.model.data.antigenControlConfig = {
       ...app.model.data.antigenControlConfig,
       controlThreshold: v ?? 1.0,
+    }),
+});
+
+/** A ticked control nothing measures is read by frequency, with classic mode's own field. */
+const frequencyControl = computed(
+  () =>
+    controlMode.value === "pooled" && ends.value.some((e) => e.presence && e.role === "control"),
+);
+const controlFrequency = computed({
+  get: () => app.model.data.antigenControlConfig.singleControlFrequencyThreshold,
+  set: (v: number | undefined) =>
+    (app.model.data.antigenControlConfig = {
+      ...app.model.data.antigenControlConfig,
+      singleControlFrequencyThreshold: v ?? 0.01,
     }),
 });
 
@@ -149,6 +165,20 @@ const questions = computed(() => view.value?.questions ?? []);
         The Log2FC a control has to reach before it counts as present, which is what makes a
         sequence non-specific rather than antigen-specific. Set the enrichment cutoff per end point
         to give each control one of its own.
+      </template>
+    </PlNumberField>
+    <PlNumberField
+      v-if="frequencyControl"
+      v-model="controlFrequency"
+      label="Control frequency threshold"
+      :min-value="0"
+      :max-value="1"
+      :step="0.01"
+    >
+      <template #tooltip>
+        A control sequenced once, with no baseline to measure it against, says what sticks by how
+        often a sequence is in it. A sequence at or above this frequency there counts as present,
+        which makes it non-specific.
       </template>
     </PlNumberField>
   </template>

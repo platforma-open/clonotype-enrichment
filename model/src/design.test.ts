@@ -270,3 +270,47 @@ describe("controls", () => {
     ]);
   });
 });
+
+describe("a control with no baseline", () => {
+  /** Two targets panned twice and a control panned once, off a library that was not sequenced. */
+  const design = readDesign(
+    {
+      ...empty,
+      trajectories: {
+        "trajectory:A": { positions: [["A1"], ["A2"]], pieceOf: [null, null] },
+        "trajectory:B": { positions: [["B1"], ["B2"]], pieceOf: [null, null] },
+      },
+      panels: {
+        "panel:LIB": {
+          anchor: { material: "LIB", reads: [] },
+          arms: [
+            { material: "a", positions: [["A1"]], trajectories: ["trajectory:A"] },
+            { material: "b", positions: [["B1"]], trajectories: ["trajectory:B"] },
+            { material: "ctl", positions: [["CTL"]], trajectories: [] },
+          ],
+        },
+      },
+    },
+    D,
+    "Campaign",
+  )!;
+  const planOf = (controlEnds: string[]) =>
+    buildPlan(design, { controlEnds, targetPieces: {} }, label).plan!;
+
+  test("is offered to tick, and unticked changes nothing", () => {
+    const plan = planOf([]);
+    const ctl = plan.ends.find((e) => e.end === posKey(["CTL"]))!;
+    expect(ctl).toMatchObject({ role: "target", presence: true });
+    expect(plan.scores.every((s) => s.present === undefined)).toBe(true);
+  });
+
+  test("ticked, it counts against every target by frequency", () => {
+    const plan = planOf([controlKey("panel:LIB", posKey(["CTL"]))]);
+    const ctl = plan.positions.find((p) => p.label === "CTL")!.id;
+    expect(plan.scores.map((s) => [s.controls, s.present])).toEqual([
+      [[], [ctl]],
+      [[], [ctl]],
+    ]);
+    expect(plan.arms.find((a) => a.split === "ctl")!.role).toBe("control");
+  });
+});
