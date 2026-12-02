@@ -165,6 +165,20 @@ describe("controls", () => {
     expect(tracksOf([tick("panel:LIB", "B_R4")])).toEqual(all.filter((g) => g !== "conc_nM 250"));
   });
 
+  test("a control's own cutoff follows its comparison when the plans are merged", () => {
+    const plan = buildPlan(
+      armsWithAHistory,
+      {
+        controlEnds: [tick("panel:A_R4", "A_edge")],
+        targetPieces: {},
+        thresholds: { [posKey(["A_edge"])]: 5 },
+      },
+      label,
+    ).plan!;
+    const s = plan.scores.find((s) => s.controls.length > 0)!;
+    expect(s.controlThresholds).toEqual({ [s.controls[0]!]: 5 });
+  });
+
   test("an end point scored in two comparisons gets a column of its own in each", () => {
     const plan = buildPlan(armsWithAHistory, { controlEnds: [], targetPieces: {} }, label).plan!;
     const gen = plan.scores.filter((s) => s.end === posKey(["A_gen"])).map((s) => s.column);

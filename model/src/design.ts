@@ -851,6 +851,12 @@ function mergePlans(plans: Plan[]): Plan {
         column: scoredIn.get(s.end)! > 1 ? controlKey(plan.comparison, s.end) : s.end,
         target,
         controls: s.controls.map((c) => comparison.get(c)!),
+        // keyed by comparison id too, so renumbered with them
+        ...(s.controlThresholds && {
+          controlThresholds: Object.fromEntries(
+            Object.entries(s.controlThresholds).map(([c, v]) => [comparison.get(c)!, v]),
+          ),
+        }),
         steps: s.steps.map((c) => comparison.get(c)!),
         path: s.path.map((p) => position.get(p)!),
       });
