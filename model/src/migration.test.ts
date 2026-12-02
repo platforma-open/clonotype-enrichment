@@ -73,8 +73,8 @@ const storedAtV2 = {
 describe("v3 migration", () => {
   const migrated = () => migrate(storedAtV2, "v2");
 
-  test("lands at v6", () => {
-    expect(migrated().version).toBe("v6");
+  test("lands at v7", () => {
+    expect(migrated().version).toBe("v7");
   });
 
   test("refs to upstream outputs become their result-pool ids", () => {
@@ -214,7 +214,7 @@ describe("v5 migration", () => {
 
   test("the negative-control flags are dropped and the rest of the setup is kept", () => {
     const { version, data } = migrate(storedAtV4, "v4");
-    expect(version).toBe("v6");
+    expect(version).toBe("v7");
     expect(data.antigenControlConfig).toEqual(configWithoutFlags);
   });
 
@@ -252,6 +252,34 @@ describe("v6 migration", () => {
     const stored = storedAtV5();
     const { data } = migrate(stored, "v5");
     expect(data.scatterState).toEqual(stored.scatterState);
+  });
+});
+
+describe("v7 migration", () => {
+  const designRef = ref("samples", "design");
+  const storedAtV6 = () => ({
+    ...migrate(storedAtV2, "v2").data,
+    inputMode: "design",
+    designRef,
+    designId: "design-1",
+    designControlEnds: ["end"],
+    designPlan: { designId: "design-1", comparisons: [] },
+  });
+
+  test("the publisher's id and the plan filed under it are dropped; the choices stay", () => {
+    const { version, data } = migrate(storedAtV6(), "v6");
+    expect(version).toBe("v7");
+    expect(data).not.toHaveProperty("designId");
+    expect(data).not.toHaveProperty("designPlan");
+    expect(data).toMatchObject({ inputMode: "design", designRef, designControlEnds: ["end"] });
+  });
+
+  test("the run then asks for the plan again rather than running without the design", () => {
+    const derive = callbackRegistry[BlockStorageFacadeCallbacks.ArgsDerive]!;
+    const { data } = migrate(storedAtV6(), "v6");
+    expect(derive(stringifyJson(createBlockStorage(data, "v7")))).toMatchObject({
+      error: "Finish the design settings",
+    });
   });
 });
 

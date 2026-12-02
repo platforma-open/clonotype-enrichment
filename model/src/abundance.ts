@@ -1,6 +1,7 @@
 import type {
   ColumnUniversalId,
   DatasetSelection,
+  GlobalPObjectId,
   PlRef,
   RelaxedColumnSelector,
 } from "@platforma-sdk/model";
@@ -62,7 +63,7 @@ export const ABUNDANCE_LABELS = {
 /** A design and the input it runs over, as one dropdown value: design mode picks the pair in a
  *  single choice, so the design, the column and its subset travel together. */
 export function designInputValue(
-  designId: string,
+  designId: GlobalPObjectId,
   abundanceRef: ColumnUniversalId,
   filterRef?: ColumnUniversalId,
 ): string {

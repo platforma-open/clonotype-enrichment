@@ -11,6 +11,7 @@
 // The published shapes and the names they are filed under belong to the SDK, so this block and
 // Samples & Data hold one definition between them rather than a copy each.
 import {
+  createGlobalPObjectId,
   designAnalyses,
   designGroupName,
   designPositionKey,
@@ -28,6 +29,8 @@ import {
   type DesignTensorLabel,
   type DesignTrajectory,
   type ExperimentDesignData,
+  type GlobalPObjectId,
+  type PlRef,
 } from "@platforma-sdk/model";
 
 export type { ExperimentDesignData };
@@ -53,8 +56,17 @@ export type LabelColumn = DesignLabelColumn;
 /** STEP 3 label of a tensor. Groups are its positions; for a panel, its arms. */
 export type TensorLabel = DesignTensorLabel;
 
+/**
+ * What tells one design from another: its address in the result pool. The id the publisher files
+ * a design under is unique only inside that block, so two blocks can publish the same one.
+ */
+export function designIdOf(ref: PlRef): GlobalPObjectId {
+  return createGlobalPObjectId(ref.blockId, ref.name);
+}
+
 export type Design = {
-  designId: string;
+  /** See {@link designIdOf}. */
+  designId: GlobalPObjectId;
   name: string;
   tensors: Record<string, Tensor>;
   /** By tensor id; empty when the design has no labels. */
@@ -70,11 +82,11 @@ export type Design = {
  */
 export function readDesign(
   data: ExperimentDesignData | undefined,
-  designId: string,
+  designId: GlobalPObjectId,
   name: string,
 ): Design | undefined {
   if (data?.schemaVersion !== SUPPORTED_SCHEMA_VERSION) return undefined;
-  const design: Design = { designId, name: name || designId, tensors: {}, labels: {}, data };
+  const design: Design = { designId, name, tensors: {}, labels: {}, data };
   for (const id of designTensorIds(designId, data)) {
     const tensor = designTensor(data, id);
     if (tensor === undefined) continue;
@@ -324,7 +336,8 @@ export type TargetQuestion = {
   options: { value: string; label: string }[];
 };
 export type Plan = {
-  designId: string;
+  /** The design the plan was built from, see {@link designIdOf}. */
+  designId: GlobalPObjectId;
   designName: string;
   comparison: string;
   positions: PlanPosition[];

@@ -11,6 +11,7 @@ import type {
   DatasetOption,
   PFrameHandle,
   PlDataTableStateV2,
+  GlobalPObjectId,
   PlRef,
   PObjectSpec,
   ArgsIssue,
@@ -29,7 +30,6 @@ import {
   deriveColumnOptions,
   deriveExperimentDesignOptions,
   experimentDesign,
-  experimentDesignId,
   experimentDesignSampleAxis,
   experimentDesignSamples,
   isColumnUniversalId,
@@ -47,7 +47,7 @@ import {
 } from "./abundance";
 import { getClonotypeDefinitionOptions } from "./clonotype_definition";
 import { findColumn, getOutputColumns, toIdsAndSpecs, toPColumns } from "./columns";
-import { buildPlan, readDesign, type Design, type Plan } from "./design";
+import { buildPlan, designIdOf, readDesign, type Design, type Plan } from "./design";
 import { getMetadataOptions } from "./metadata_columns";
 import {
   getAbundanceSamples,
@@ -127,7 +127,10 @@ type AntigenControlConfigV4 = AntigenControlConfig & {
   hasMultiConditionNegativeControl: boolean;
 };
 
-type BlockDataV4 = Omit<BlockData, "antigenControlConfig"> & {
+/** Up to `v6` a design was also held by the id its publisher filed it under. */
+type BlockDataV6 = BlockData & { designId?: string };
+
+type BlockDataV4 = Omit<BlockDataV6, "antigenControlConfig"> & {
   antigenControlConfig: AntigenControlConfigV4;
 };
 
@@ -206,14 +209,13 @@ export type BlockData = {
   excludedAlertDismissedKey?: string;
 
   // ---- Experiment design ----
-  // The dataset is picked first; a design is then picked over it. When `designId` is set, the
+  // The dataset is picked first; a design is then picked over it. When `designRef` is set, the
   // condition column, condition order and antigen / control settings are not used: the
   // comparisons come from the design.
   /** Which input the user is choosing. Held on its own, as the mode is set before the design. */
   inputMode?: "dataset" | "design";
-  /** The design object in the result pool that the design came from. */
+  /** The design object in the result pool: the design's only identity (see `designIdOf`). */
   designRef?: PlRef;
-  designId?: string;
   /** Whether the end points marked as controls are used at all. */
   designControlMode?: DesignControlMode;
   /** End point keys marked as controls (see `posKey`). */
@@ -356,18 +358,22 @@ const dataModel = new DataModelBuilder({ kind })
   }))
   // The negative-control flags only mirrored the picked control conditions; the workflow derives
   // what it needs from those conditions itself.
-  .migrate<BlockData>("v5", (data) => ({
+  .migrate<BlockDataV6>("v5", (data) => ({
     ...data,
     antigenControlConfig: withoutNegativeControlFlags(data.antigenControlConfig),
   }))
   // The bubble, line and bar plots facet where they tabbed before. Their facets keep their own
   // axes, since the parts hold different conditions; the shared default meant nothing while tabbed.
-  .migrate<BlockData>("v6", (data) => ({
+  .migrate<BlockDataV6>("v6", (data) => ({
     ...data,
     bubbleState: withFreeFacetAxes(data.bubbleState),
     lineState: withFreeFacetAxes(data.lineState),
     stackedState: withFreeFacetAxes(data.stackedState),
   }))
+  // A design is told apart by its pool address, which `designRef` already held. The publisher's id
+  // is unique only inside its block, and the plan was filed under it, so a plan cannot be shown to
+  // be the held design's and is dropped; "Update plan" builds it again.
+  .migrate<BlockData>("v7", ({ designId: _, designPlan: _plan, ...rest }) => rest)
   // `params` is absent when a block is created by hand rather than from a
   // template, so every field the contract carries keeps its own default.
   .init(({ params }) => ({
@@ -528,8 +534,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
       // whenever a design is chosen, even where its plan is not built or is left over from
       // another design, so `argsIssues` can say so rather than the run falling back to the
       // condition column and quietly computing a classic analysis.
-      ...(data.designId !== undefined && {
-        design: data.designPlan?.designId === data.designId ? data.designPlan : undefined,
+      ...(data.designRef !== undefined && {
+        design:
+          data.designPlan?.designId === designIdOf(data.designRef) ? data.designPlan : undefined,
         controlThreshold: data.antigenControlConfig.controlThreshold,
       }),
     };
@@ -618,7 +625,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     const options: {
       value: string;
       label: string;
-      designId: string;
+      designId: GlobalPObjectId;
       ref: PlRef;
       abundanceRef: ColumnUniversalId;
       filterRef?: ColumnUniversalId;
@@ -626,6 +633,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     // Set when the pair the block holds has stopped being offered, so the dropdown reads empty
     // for a reason the UI can state.
     let uncovered: { missing: number; total: number } | undefined;
+    const held = ctx.data.designRef && designIdOf(ctx.data.designRef);
     // What `planDesign` needs, so the UI builds the plan in the same click that changes a choice.
     const loaded: Record<string, Design> = {};
     const sampleLabels: Record<string, Record<string, string>> = {};
@@ -636,7 +644,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     const named = deriveExperimentDesignOptions(listed);
     const designs = listed.map((design, at) => ({
       ref: design.ref,
-      designId: experimentDesignId(design.spec) ?? design.ref.name,
+      designId: design.id,
       label: named[at]?.label ?? design.ref.name,
       // `getAxisId` behind this drops an empty domain, so the design's axis and the column's
       // compare equal however each of the two was written.
@@ -646,7 +654,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     // A design whose contents are still computing, or not readable, is not offered yet.
     for (const d of designs) {
       const found = experimentDesign(d.ref);
-      const name = found?.spec.annotations?.["pl7.app/label"] ?? d.designId;
+      const name = found?.spec.annotations?.["pl7.app/label"] ?? d.label;
       const read = readDesign(found?.getData(), d.designId, name);
       if (read) loaded[d.designId] = read;
     }
@@ -674,7 +682,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
         // Strict containment: every sample the design names must carry abundance here.
         const missing = samples ? design.samples.filter((s) => !samples.has(s)).length : 0;
         if (missing > 0) {
-          if (design.designId === ctx.data.designId && abundanceRef === ctx.data.abundanceRef)
+          if (design.designId === held && abundanceRef === ctx.data.abundanceRef)
             uncovered = { missing, total: design.samples.length };
           continue;
         }
@@ -1018,7 +1026,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     ];
 
     // Design mode: a control scatter when some score has controls (control arms or sibling pieces)
-    if (ctx.data.designId !== undefined) {
+    if (ctx.data.designRef !== undefined) {
       if (ctx.data.designPlan?.scores.some((s) => s.controls.length > 0))
         sections.push({ type: "link", href: "/scatter", label: "Control Scatter Plot" });
     } else if (ctx.data.antigenControlConfig.controlEnabled) {

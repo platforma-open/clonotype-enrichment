@@ -1,5 +1,5 @@
 import type { BlockData } from "@platforma-open/milaboratories.clonotype-enrichment.model";
-import { planDesign } from "@platforma-open/milaboratories.clonotype-enrichment.model";
+import { designIdOf, planDesign } from "@platforma-open/milaboratories.clonotype-enrichment.model";
 import { canonicalizeJson } from "@platforma-sdk/model";
 import { computed, shallowRef, watchEffect } from "vue";
 import { useApp } from "../app";
@@ -21,7 +21,7 @@ export function useDesignPlan() {
   });
 
   const planFor = (data: BlockData) => {
-    const design = data.designId === undefined ? undefined : source.value?.designs[data.designId];
+    const design = data.designRef && source.value?.designs[designIdOf(data.designRef)];
     if (!design || !data.abundanceRef) return undefined;
     return planDesign(design, source.value?.sampleLabels[data.abundanceRef] ?? {}, data);
   };

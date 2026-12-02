@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ExperimentDesignData } from "@platforma-sdk/model";
+import { createPlRef, type ExperimentDesignData } from "@platforma-sdk/model";
 import { describe, expect, test } from "vitest";
-import { buildPlan, comparisonOptions, controlKey, posKey, readDesign } from "./design";
+import { buildPlan, comparisonOptions, controlKey, designIdOf, posKey, readDesign } from "./design";
+
+const D = designIdOf(createPlRef("samples", "design"));
 
 const label = (ids: string[]) => ids.join(" + ");
 
@@ -16,7 +18,7 @@ const empty: ExperimentDesignData = {
 };
 
 const offered = (data: ExperimentDesignData) => {
-  const design = readDesign(data, "D", "Campaign");
+  const design = readDesign(data, D, "Campaign");
   expect(design).toBeDefined();
   return comparisonOptions(design!, label).map((option) => [option.kind, option.value]);
 };
@@ -70,7 +72,7 @@ describe("comparisonOptions", () => {
   });
 
   test("a design that is not there yet is not read at all", () => {
-    expect(readDesign(undefined, "D", "Campaign")).toBeUndefined();
+    expect(readDesign(undefined, D, "Campaign")).toBeUndefined();
   });
 });
 
@@ -80,7 +82,7 @@ const armsWithAHistory = readDesign(
   JSON.parse(
     readFileSync(join(import.meta.dirname, "fixtures/arms-with-a-history.design.json"), "utf8"),
   ) as ExperimentDesignData,
-  "D",
+  D,
   "Campaign",
 )!;
 
@@ -92,6 +94,13 @@ function controlsOf(ticks: string[]) {
 }
 const tick = (tensor: string, end: string) => controlKey(tensor, posKey([end]));
 const bRounds = [1, 2, 3, 4].map((r) => `conc_nM 250: round ${r} vs round 0`);
+
+describe("identity", () => {
+  test("a design is its pool address, and the plan carries it", () => {
+    const plan = buildPlan(armsWithAHistory, { controlEnds: [], targetPieces: {} }, label).plan!;
+    expect(plan.designId).toBe(designIdOf(createPlRef("samples", "design")));
+  });
+});
 
 describe("controls", () => {
   test("a gate ticked in its sort is the control of the other gate, from where they part", () => {

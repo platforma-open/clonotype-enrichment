@@ -8,6 +8,7 @@ import {
   buildMetadataValuePickers,
   defaultSubtitle,
   deriveMetadataValues,
+  designIdOf,
   fromDatasetSelection,
   toDatasetSelection,
 } from "@platforma-open/milaboratories.clonotype-enrichment.model";
@@ -178,7 +179,7 @@ const conditionOrderOptions = computed(() => pickers.value?.rounds);
 // it: same sample axis, every sample covered.
 const inputMode = computed({
   get: () =>
-    app.model.data.inputMode ?? (app.model.data.designId !== undefined ? "design" : "dataset"),
+    app.model.data.inputMode ?? (app.model.data.designRef !== undefined ? "design" : "dataset"),
   set: (v: "dataset" | "design") => {
     app.model.data.inputMode = v;
     if (v === "dataset") setDesign(undefined);
@@ -195,6 +196,11 @@ const { source: designSource, setDesignData } = useDesignPlan();
 /** One entry per design and input that run together: a dataset or one of its subsets, as the
  *  dataset picker lists them in the other mode. */
 const designInputs = computed(() => designSource.value?.options ?? []);
+/** The design the block holds, as the options name it. */
+const heldDesign = computed(() => {
+  const ref = app.model.data.designRef;
+  return ref && designIdOf(ref);
+});
 const designInputOptions = computed(() =>
   designInputs.value.map((d) => ({ value: d.value, label: d.label })),
 );
@@ -202,7 +208,7 @@ const designInput = computed(
   () =>
     designInputs.value.find(
       (d) =>
-        d.designId === app.model.data.designId &&
+        d.designId === heldDesign.value &&
         d.abundanceRef === app.model.data.abundanceRef &&
         d.filterRef === app.model.data.filterRef,
     )?.value,
@@ -215,18 +221,18 @@ function setDesignInput(value: string | undefined) {
   setDesignData({
     abundanceRef: picked?.abundanceRef,
     filterRef: picked?.filterRef,
-    ...designChange(picked?.designId, picked?.ref),
+    ...designChange(picked?.ref),
   });
 }
 
 /** A different design makes every choice taken against the previous one meaningless. */
-function designChange(designId?: string, designRef?: PlRef): Partial<BlockData> {
-  if (designId === app.model.data.designId) return {};
-  return { designId, designRef, designControlEnds: [], designTargetPieces: {} };
+function designChange(designRef?: PlRef): Partial<BlockData> {
+  if ((designRef && designIdOf(designRef)) === heldDesign.value) return {};
+  return { designRef, designControlEnds: [], designTargetPieces: {} };
 }
 
-function setDesign(designId?: string, designRef?: PlRef) {
-  setDesignData(designChange(designId, designRef));
+function setDesign(designRef?: PlRef) {
+  setDesignData(designChange(designRef));
 }
 
 /** The chosen design is one this dataset no longer covers. Shown, not acted on: the choice is the
@@ -825,7 +831,7 @@ function failureOf(state: SampleValuesState | undefined): string | undefined {
       That design does not fit this dataset: {{ uncovered.missing }} of its
       {{ uncovered.total }} samples have no abundance here. Pick another one.
     </PlAlert>
-    <DesignSettings v-if="designMode && app.model.data.designId !== undefined" />
+    <DesignSettings v-if="designMode && app.model.data.designRef !== undefined" />
 
     <template v-if="!designMode">
       <PlDropdown
