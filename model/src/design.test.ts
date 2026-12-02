@@ -156,6 +156,15 @@ describe("controls", () => {
     });
   });
 
+  test("a control arm has no path in the frequency plots", () => {
+    const tracksOf = (ticks: string[]) =>
+      buildPlan(armsWithAHistory, { controlEnds: ticks, targetPieces: {} }, label)
+        .plan!.tracks.map((t) => t.group);
+    const all = tracksOf([]);
+    expect(all).toContain("conc_nM 250");
+    expect(tracksOf([tick("panel:LIB", "B_R4")])).toEqual(all.filter((g) => g !== "conc_nM 250"));
+  });
+
   test("an end point scored in two comparisons gets a column of its own in each", () => {
     const plan = buildPlan(armsWithAHistory, { controlEnds: [], targetPieces: {} }, label).plan!;
     const gen = plan.scores.filter((s) => s.end === posKey(["A_gen"])).map((s) => s.column);

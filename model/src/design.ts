@@ -709,7 +709,7 @@ function planTensor(
       : [{ positions: [...(baseline ? [baseline] : []), ...arm.firstPositions] }];
     for (const { positions: ps, t } of pathsOf) {
       const live = ps.filter((p) => p.length);
-      if (live.length === 0 || controlSet.has(posKey(live[live.length - 1]!))) continue;
+      if (live.length === 0 || isControl({ end: live[live.length - 1]! })) continue;
       let label =
         pathsOf.length > 1 ? `${name} · ${endOf(arm.split, t, live[live.length - 1]!)}` : name;
       if (tracks.some((t) => t.label === label)) label = `${label} (${tracks.length + 1})`;
