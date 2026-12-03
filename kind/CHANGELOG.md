@@ -1,5 +1,11 @@
 # @platforma-open/milaboratories.clonotype-enrichment.kind
 
+## 2.4.0
+
+### Minor Changes
+
+- e544394: Carry the experiment design and its settings through project templates; the plan is built again in the new project
+
 ## 2.3.0
 
 ### Minor Changes

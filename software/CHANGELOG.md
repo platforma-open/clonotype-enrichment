@@ -1,5 +1,11 @@
 # @platforma-open/milaboratories.clonotype-enrichment.software
 
+## 3.4.1
+
+### Patch Changes
+
+- fce9d8b: Compute every design end point as classic mode computes its target: the arm and its library as the track, filters on the end point's own path, controls as negative antigens, and classic's stats and plot rules; drop the fraction preference comparisons and the automatic sort-fraction controls
+
 ## 3.4.0
 
 ### Minor Changes

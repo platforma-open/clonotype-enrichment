@@ -1,5 +1,16 @@
 # @platforma-open/milaboratories.clonotype-enrichment.model
 
+## 5.0.5
+
+### Patch Changes
+
+- fce9d8b: Compute every design end point as classic mode computes its target: the arm and its library as the track, filters on the end point's own path, controls as negative antigens, and classic's stats and plot rules; drop the fraction preference comparisons and the automatic sort-fraction controls
+- e544394: Carry the experiment design and its settings through project templates; the plan is built again in the new project
+- b471bd6: Facet the enrichment bubble, frequency line and frequency bar plots instead of tabbing them, with each facet keeping its own axes
+- e3f7aea: Update @milaboratories/graph-maker to 1.11.2
+- Updated dependencies [e544394]
+  - @platforma-open/milaboratories.clonotype-enrichment.kind@2.4.0
+
 ## 5.0.4
 
 ### Patch Changes
