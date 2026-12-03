@@ -700,10 +700,8 @@ function planTensor(
       // what happened after they parted.
       const own = new Set([...e.steps, target]);
       const pooled = controlIds.filter((id) => !own.has(id));
-      // Plain "Enrichment", as the classic block says it. The control background is subtracted
-      // into this number where there is one, which the setting above the table already states.
-      // Named as classic mode names it, beside the Max Log2FC and Enrichment Quality columns that
-      // already carry classic's names.
+      // The end point against its baseline, which is classic mode's Overall Log2FC, named as
+      // classic names it. Controls never change this number; they decide Binding Specificity.
       const name =
         ends.length > 1 ? `Overall Log2FC, ${g.group} · ${where}` : `Overall Log2FC, ${g.group}`;
       const controls = [...pooled, ...sibControls];

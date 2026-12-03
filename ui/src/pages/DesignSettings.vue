@@ -139,8 +139,9 @@ const questions = computed(() => view.value?.questions ?? []);
         Enables specificity analysis by comparing your target against control end points.<br /><br />
         You can select multiple negative controls (e.g. irrelevant antigens). The analysis
         calculates enrichment for each one independently and takes the
-        <strong>maximum value</strong> found across all controls. A sequence that clears the control
-        cutoff there is called non-specific; the enrichment numbers themselves are left as they are,
+        <strong>maximum value</strong> found across all controls. A sequence that clears both its own
+        cutoff and the control cutoff there is called non-specific, and one that clears only the
+        control cutoff a negative control. The enrichment numbers themselves are left as they are,
         so you can see both what a sequence did and whether its controls explain it.<br /><br />
         Ticking every end point of an arm makes the arm a control for the other arms. Ticking one
         end point of an arm that still holds a target makes it a control of its sibling end points
@@ -177,8 +178,8 @@ const questions = computed(() => view.value?.questions ?? []);
     >
       <template #tooltip>
         A control sequenced once, with no baseline to measure it against, says what sticks by how
-        often a sequence is in it. A sequence at or above this frequency there counts as present,
-        which makes it non-specific.
+        often a sequence is in it. A sequence at or above this frequency there counts as present in
+        the control, as one above the control threshold does.
       </template>
     </PlNumberField>
   </template>
@@ -204,9 +205,9 @@ const questions = computed(() => view.value?.questions ?? []);
       The cutoff is the Log2FC a sequence has to reach to count as enriched. End points can run
       through a different number of rounds, or start from a different baseline, so the same fold
       change does not mean the same thing in all of them. Per end point gives each one its own
-      cutoff, each starting at the global one until you change it. A control end point holds one
-      too: it is the Log2FC at which that control counts as present, which decides whether a
-      sequence is specific or not.
+      cutoff. Until you set one, a target uses the enrichment threshold and a control the control
+      threshold. A control's cutoff is the Log2FC at which it counts as present, which decides
+      whether a sequence is specific or not. An end point that is both uses one value for both.
     </template>
   </PlBtnGroup>
   <EnrichmentThreshold v-if="thresholdMode === 'global'" />

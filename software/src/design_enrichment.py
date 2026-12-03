@@ -21,8 +21,8 @@ design_plots.py is the step that knows what things are called.
 Each design position plays the part of a condition in enrichment.py: its count is the
 sum over its samples, and the filters, totals and frequencies are the classic ones
 (totals and element count are taken before filtering). Enrichment is log2(f_num / f_den).
-A score is the target enrichment minus the highest control enrichment, with
-negative control values counted as 0.
+A score is the end point against its baseline, classic mode's Overall Log2FC. Controls never
+change it; they decide Binding Specificity only.
 """
 
 import argparse
