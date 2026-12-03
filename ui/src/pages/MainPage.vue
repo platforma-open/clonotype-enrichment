@@ -238,6 +238,8 @@ function setDesign(designRef?: PlRef) {
 /** The chosen design is one this dataset no longer covers. Shown, not acted on: the choice is the
  *  person's to change, and a watcher dropping it would write from every open window. */
 const uncovered = computed(() => (designMode.value ? designSource.value?.uncovered : undefined));
+/** The chosen design cannot be read (its export failed, or its schema is newer than this block). */
+const unreadable = computed(() => (designMode.value ? designSource.value?.unreadable : undefined));
 
 /** Present-in-rounds options: the design's positions in design mode, else the conditions. The
  *  saved value is the position's id, not its label: a label is a derived name, so renaming a
@@ -830,6 +832,9 @@ function failureOf(state: SampleValuesState | undefined): string | undefined {
     <PlAlert v-if="uncovered" type="warn" icon>
       That design does not fit this dataset: {{ uncovered.missing }} of its
       {{ uncovered.total }} samples have no abundance here. Pick another one.
+    </PlAlert>
+    <PlAlert v-if="unreadable" type="warn" icon>
+      That design cannot be read: {{ unreadable }}
     </PlAlert>
     <DesignSettings v-if="designMode && app.model.data.designRef !== undefined" />
 

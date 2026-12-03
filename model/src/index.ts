@@ -649,6 +649,8 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     // Set when the pair the block holds has stopped being offered, so the dropdown reads empty
     // for a reason the UI can state.
     let uncovered: { missing: number; total: number } | undefined;
+    // Set when the design the block holds cannot be read, with the reason.
+    let unreadable: string | undefined;
     const held = ctx.data.designRef && designIdOf(ctx.data.designRef);
     // What `planDesign` needs, so the UI builds the plan in the same click that changes a choice.
     const loaded: Record<string, Design> = {};
@@ -662,7 +664,13 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
       const label = named[at]?.label ?? design.ref.name;
       const found = experimentDesign(design.ref);
       const name = found?.spec.annotations?.["pl7.app/label"] ?? label;
-      const read = readDesign(found?.getData(), design.id, name);
+      let read: Design | undefined;
+      try {
+        read = readDesign(found?.getData(), design.id, name);
+      } catch (e) {
+        // A failed export or a schema this SDK does not know. Left out, so the others stay offered.
+        if (design.id === held) unreadable = e instanceof Error ? e.message : String(e);
+      }
       if (read) loaded[design.id] = read;
       return {
         ref: design.ref,
@@ -717,7 +725,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
           });
       }
     }
-    return { options, uncovered, designs: loaded, sampleLabels };
+    return { options, uncovered, unreadable, designs: loaded, sampleLabels };
   })
 
   .output("sequenceColumnOptions", (ctx) => {

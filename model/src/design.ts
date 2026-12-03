@@ -18,7 +18,6 @@ import {
   designTensor,
   designTensorKeys,
   designTensorLabel,
-  EXPERIMENT_DESIGN_SCHEMA_VERSION,
   type DesignLabelColumn,
   type DesignPanel,
   type DesignPanelArm,
@@ -33,8 +32,6 @@ import {
 } from "@platforma-sdk/model";
 
 export type { ExperimentDesignData };
-
-export const SUPPORTED_SCHEMA_VERSION = EXPERIMENT_DESIGN_SCHEMA_VERSION;
 
 export type Position = DesignPosition;
 
@@ -76,15 +73,15 @@ export type Design = {
 
 /**
  * One published design, flattened into the map the rest of this file works with. The type a
- * section gave is carried on each tensor, so no id is ever parsed. An unknown schema version
- * gives undefined rather than a half-read design.
+ * section gave is carried on each tensor, so no id is ever parsed. The SDK's `getData` has
+ * already rejected a schema version it does not know.
  */
 export function readDesign(
   data: ExperimentDesignData | undefined,
   designId: GlobalPObjectId,
   name: string,
 ): Design | undefined {
-  if (data?.schemaVersion !== SUPPORTED_SCHEMA_VERSION) return undefined;
+  if (data === undefined) return undefined;
   const design: Design = { designId, name, tensors: {}, labels: {}, data };
   for (const key of designTensorKeys(data)) {
     const tensor = designTensor(data, key);
