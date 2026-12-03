@@ -82,3 +82,29 @@ def test_a_control_with_no_baseline_counts_by_frequency(tmp_path):
     assert not any(h.startswith("_") for h in header)
     spec = {r.split(",")[0]: r.split(",")[header.index("s1_spec")] for r in lines[1:]}
     assert spec == {"rises": "Antigen-Specific", "sticky": "Non-Specific", "flat": "Negative-Control"}
+
+
+def test_selected_rounds_apply_across_the_design(tmp_path):
+    """A round picked in arm A also filters arm B's run, which does not hold it."""
+    plan = {
+        "positions": [{"id": f"p{i}", "samples": [s]}
+                      for i, s in ((1, "LIB"), (2, "A1"), (3, "B1"))],
+        "runs": [{"id": f"r{a}", "track": ["p1", p], "positions": ["p1", p],
+                  "comparisons": [{"id": f"c{a}", "num": p, "den": "p1"}]}
+                 for a, p in (("a", "p2"), ("b", "p3"))],
+        "scores": [{"id": f"s{a}", "run": f"r{a}", "target": f"c{a}", "controls": []}
+                   for a in ("a", "b")],
+    }
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    counts = {("LIB", "kept"): 10, ("A1", "kept"): 50, ("B1", "kept"): 50,
+              ("LIB", "gone"): 10, ("B1", "gone"): 50}
+    rows = [f"{s},{e},{n}" for (s, e), n in counts.items()]
+    (tmp_path / "input.csv").write_text("sampleId,elementId,abundance\n" + "\n".join(rows) + "\n")
+    subprocess.run(
+        [sys.executable, os.path.join(SRC, "design_enrichment.py"), "--input", "input.csv",
+         "--plan", "plan.json", "--output", "out.csv", "--filtered_too_much", "ftm.txt",
+         "--present_in_rounds", '["p2"]', "--present_in_rounds_logic", "AND"],
+        cwd=tmp_path, check=True,
+    )
+    ids = [r.split(",")[0] for r in (tmp_path / "out.csv").read_text().splitlines()[1:]]
+    assert ids == ["kept"]

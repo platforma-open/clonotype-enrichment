@@ -20,7 +20,8 @@ design_plots.py is the step that knows what things are called.
 Every run is one classic run (enrichment.py, hybrid_enrichment_analysis), and is computed with
 classic's own functions. A run's track is the samples classic's target antigen would hold: the
 arm's samples and the anchor, its library. The clone count, the totals and the rows are the
-track's; the run's positions are its conditions, in order, and the filters read only those. A
+track's; the run's positions are its conditions, in order, and the filters read only those, except
+the selected-rounds rule, which reads the rounds wherever they are in the design. A
 control is classic's negative antigen: its own track, never filtered, the best of every ordered
 pair of its conditions, or presence by frequency where it has one condition. Controls never
 change a score; they decide Binding Specificity only.
@@ -69,9 +70,10 @@ def main() -> None:
     # Reads per position, over every clone, as classic takes its totals per condition
     totals = dict(aggregated.group_by("condition").agg(pl.col("abundance").sum()).iter_rows())
 
+    present = presence(aggregated, plan, args)
     frames = {}
     for run in plan["runs"]:
-        frames[run["id"]] = classic_run(aggregated, totals, run, args)
+        frames[run["id"]] = classic_run(aggregated, totals, run, present, args)
 
     by_run = {run["id"]: run for run in plan["runs"]}
     score_frames = [score_columns(frames[s["run"]], by_run[s["run"]], s, aggregated, totals, args)
@@ -138,11 +140,28 @@ def pair(num: str, den: str) -> str:
     return f"Enrichment {num} vs {den}"
 
 
-def classic_run(aggregated: pl.DataFrame, totals: dict, run: dict, args) -> pl.DataFrame:
+def presence(aggregated: pl.DataFrame, plan: dict, args):
+    """
+    The clones that pass the selected-rounds rule, checked over the whole design. A run holds
+    only its own positions, so classic's filter would drop the rounds picked in other arms.
+    None when no rule applies.
+    """
+    ids = [p["id"] for p in plan["positions"]]
+    rounds = [r for r in args.present_in_rounds or [] if r in ids]
+    if not rounds:
+        return None
+    return filter_clonotypes_by_criteria(
+        aggregated, ids, present_in_rounds=rounds,
+        present_in_rounds_logic=args.present_in_rounds_logic,
+    ).select("elementId").unique()
+
+
+def classic_run(aggregated: pl.DataFrame, totals: dict, run: dict, present, args) -> pl.DataFrame:
     """
     One classic target run (enrichment.py:567-627): the clone count over the track before the
-    filters, the filters on the run's conditions, then classic's frequencies, every ordered pair,
-    MaxPositiveEnrichment and Overall Log2FC (last against first).
+    filters, the filters on the run's conditions and the design-wide presence rule, then
+    classic's frequencies, every ordered pair, MaxPositiveEnrichment and Overall Log2FC (last
+    against first).
     """
     positions = run["positions"]
     track = aggregated.filter(pl.col("condition").is_in(run["track"]))
@@ -155,11 +174,11 @@ def classic_run(aggregated: pl.DataFrame, totals: dict, run: dict, args) -> pl.D
         min_abundance=args.min_abundance,
         min_frequency=args.min_frequency,
         total_reads_dict=totals,
-        present_in_rounds=args.present_in_rounds,
-        present_in_rounds_logic=args.present_in_rounds_logic,
         pseudo_count=pc,
         n_clonotypes=n,
     )
+    if present is not None:
+        filtered = filtered.join(present, on="elementId", how="semi")
     if filtered.height == 0:
         return empty_run(positions)
     pivot = frequency_pivot(filtered, positions, totals, n, pc)
