@@ -258,6 +258,16 @@ describe("controls", () => {
     expect(b.column).toBe(b.end);
   });
 
+  test("a score keeps its column when the end point is ticked in another comparison", () => {
+    const plan = buildPlan(
+      armsWithAHistory,
+      { controlEnds: [tick("panel:A_R4", "A_gen")], targetPieces: {} },
+      label,
+    ).plan!;
+    const gen = plan.scores.filter((s) => s.end === posKey(["A_gen"])).map((s) => s.column);
+    expect(gen).toEqual([controlKey("panel:LIB", posKey(["A_gen"]))]);
+  });
+
   test("each comparison offers its own end points, under where it measures from", () => {
     const plan = buildPlan(armsWithAHistory, { controlEnds: [], targetPieces: {} }, label).plan!;
     expect(plan.ends.map((e) => [e.comparison, e.name])).toEqual([

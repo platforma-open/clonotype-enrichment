@@ -808,7 +808,13 @@ export function buildPlan(design: Design, choices: DesignChoices, label: Labeler
 
   const plans = built.flatMap((r) => (r.plan && r.plan.scores.length > 0 ? [r.plan] : []));
   if (plans.length === 0) return { questions, error: "This design has nothing to compare" };
-  return { questions, plan: mergePlans(plans) };
+  // An end point in two comparisons would give both scores one domain, and one would replace the
+  // other; only those carry their comparison. Counted over every end the design gives each
+  // comparison, controls and all, so ticking a control elsewhere never renames a score.
+  const comparedIn = new Map<string, number>();
+  for (const r of built)
+    for (const e of r.plan?.ends ?? []) comparedIn.set(e.end, (comparedIn.get(e.end) ?? 0) + 1);
+  return { questions, plan: mergePlans(plans, comparedIn) };
 }
 
 /**
@@ -816,7 +822,7 @@ export function buildPlan(design: Design, choices: DesignChoices, label: Labeler
  * or a comparison the plans share is kept once, which is what makes the ids worth rewriting rather
  * than prefixing. Labels are made unique the same way the builder does it within a plan.
  */
-function mergePlans(plans: Plan[]): Plan {
+function mergePlans(plans: Plan[], comparedIn: Map<string, number>): Plan {
   const positions: PlanPosition[] = [];
   const comparisons: PlanComparison[] = [];
   const scores: PlanScore[] = [];
@@ -852,12 +858,6 @@ function mergePlans(plans: Plan[]): Plan {
     const samples = positions.find((p) => posKey(p.samples) === end)?.label;
     return once(samples ? `${text} (${samples})` : withBase, id);
   };
-
-  // An end point scored in two comparisons would give both scores one domain, and one would replace
-  // the other; only those carry their comparison, so every other column keeps the domain it had.
-  const scoredIn = new Map<string, number>();
-  for (const plan of plans)
-    for (const s of plan.scores) scoredIn.set(s.end, (scoredIn.get(s.end) ?? 0) + 1);
 
   for (const plan of plans) {
     const position = new Map<string, string>();
@@ -899,7 +899,7 @@ function mergePlans(plans: Plan[]): Plan {
         ...s,
         id,
         label: scoreLabel(text, den, s.end, id),
-        column: scoredIn.get(s.end)! > 1 ? controlKey(plan.comparison, s.end) : s.end,
+        column: (comparedIn.get(s.end) ?? 0) > 1 ? controlKey(plan.comparison, s.end) : s.end,
         target,
         controls: s.controls.map((c) => comparison.get(c)!),
         // keyed by comparison id too, so renumbered with them
