@@ -49,3 +49,5 @@ allowBuilds:
   esbuild: false
   protobufjs: false
   "@milaboratories/pframes-rs-node": true
+  "@parcel/watcher": false
+
