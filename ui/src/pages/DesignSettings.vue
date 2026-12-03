@@ -40,18 +40,18 @@ const endGroups = computed(() => {
   }
   return [...groups.values()];
 });
-/** A cutoff is the end point's own, whichever comparisons it is in, so it is asked once, as a
- *  control's where it is a control in any of them. */
+/** A cutoff is the end point's own, whichever comparisons it is in, so it is asked once. An end
+ *  point that is a control in one comparison and a target in another has two defaults until it
+ *  is given its own value, and the field says both. */
 const cutoffEnds = computed(() =>
   ends.value
     // a frequency control has no Log2FC to cut; its cutoff is the frequency one below
     .filter((e) => !e.presence)
     .filter((e, i, kept) => kept.findIndex((x) => x.end === e.end) === i)
-    .map((e) =>
-      ends.value.some((x) => x.end === e.end && x.role === "control")
-        ? { ...e, role: "control" as const }
-        : e,
-    ),
+    .map((e) => {
+      const roles = new Set(ends.value.filter((x) => x.end === e.end).map((x) => x.role));
+      return { ...e, control: roles.has("control"), target: roles.has("target") };
+    }),
 );
 
 const controlEnds = computed({
@@ -216,10 +216,25 @@ const questions = computed(() => view.value?.questions ?? []);
       :key="e.end"
       :model-value="
         app.model.data.designThresholds?.[e.end] ??
-        (e.role === 'control' ? controlThreshold : app.model.data.enrichmentThreshold)
+        (e.target && e.control
+          ? undefined
+          : e.control
+            ? controlThreshold
+            : app.model.data.enrichmentThreshold)
       "
-      :label="e.role === 'control' ? `${e.name} (control)` : e.name"
-      :min-value="e.role === 'control' ? 0 : 0.6"
+      :placeholder="
+        e.target && e.control
+          ? `${app.model.data.enrichmentThreshold} as target, ${controlThreshold} as control`
+          : undefined
+      "
+      :label="
+        e.target && e.control
+          ? `${e.name} (target and control)`
+          : e.control
+            ? `${e.name} (control)`
+            : e.name
+      "
+      :min-value="e.control ? 0 : 0.6"
       :step="0.1"
       @update:model-value="(v: number | undefined) => setThreshold(e.end, v)"
     />
