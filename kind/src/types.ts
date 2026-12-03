@@ -1,4 +1,4 @@
-import type { ColumnUniversalId, ColumnValueId } from "@platforma-sdk/model";
+import type { ColumnUniversalId, ColumnValueId, PlRef } from "@platforma-sdk/model";
 
 /** Read-depth normalization applied before abundances are compared. */
 export type DownsamplingParameters = {
@@ -96,6 +96,17 @@ export type BlockParams = {
   enrichmentThreshold?: number;
   pseudoCount?: number;
   additionalEnrichmentExports?: string[];
+
+  // Experiment design: the design picked over the input and the choices made on it. The plan built
+  // from them stays behind: Samples & Data templates carry no designs yet, so the new project's
+  // design is not the one a plan was built from. The window builds the plan again.
+  inputMode?: "dataset" | "design";
+  designRef?: PlRef;
+  designControlMode?: "none" | "pooled";
+  designControlEnds?: string[];
+  designTargetPieces?: Record<string, string>;
+  designThresholdMode?: "global" | "endpoint";
+  designThresholds?: Record<string, number>;
 
   // Display naming.
   customBlockLabel?: string;

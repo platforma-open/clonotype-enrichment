@@ -94,6 +94,36 @@ describe("a template written while the contract carried the negative-control fla
   });
 });
 
+describe("a template of a block run with an experiment design", () => {
+  const design = (blockId: string) => ({ __isRef: true, blockId, name: "design.D1" });
+  const withDesign = {
+    abundanceRef: clonotypeAbundance,
+    inputMode: "design",
+    designRef: design("samples"),
+    designControlMode: "pooled",
+    designControlEnds: ['["S2"]'],
+    designTargetPieces: {},
+    designThresholdMode: "endpoint",
+    designThresholds: { '["S2"]': 4 },
+  };
+  const ids = { ...blockIds, samples: "block-3" };
+
+  test("creates a block on the applying project's design, with no plan until one is built", () => {
+    const data = initFromParams(withDesign, ids);
+    expect(data.designRef).toEqual(design("block-3"));
+    expect(data).not.toHaveProperty("designPlan");
+  });
+
+  test("leaves the plan behind: the new project's design is not the one it was built from", () => {
+    const data = { ...initFromParams(withDesign, {}), designPlan: { designName: "Design 1" } };
+    expect(deriveParams(data)).not.toHaveProperty("designPlan");
+  });
+
+  test("exports again what it was created from", () => {
+    expect(deriveParams(initFromParams(withDesign, {}))).toMatchObject(withDesign);
+  });
+});
+
 // Internals
 
 /** The block data a template entry with these params creates, as the app applies it. */

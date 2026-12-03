@@ -1,0 +1,188 @@
+// Import parameters for the design-mode plot data (draft). Same column names as the classic
+// plots (pf-stacked-conv, pf-bubble-conv, pf-control-scatter-conv), so the plot pages find them,
+// with a path or score axis where a design has several.
+ll := import("@platforma-sdk/workflow-tengo:ll")
+maps := import("@platforma-sdk/workflow-tengo:maps")
+json := import("json")
+
+PATH_AXIS := "pl7.app/design/track"
+COMPARISON_AXIS := "pl7.app/design/comparisonName"
+SCORE_AXIS := "pl7.app/design/score"
+
+stringAxis := func(column, name, label) {
+	return {
+		column: column,
+		spec: { name: name, type: "String", domain: {}, annotations: { "pl7.app/label": label } }
+	}
+}
+
+doubleColumn := func(column, id, name, label, format, extra) {
+	return {
+		column: column,
+		id: id,
+		allowNA: true,
+		spec: {
+			name: name,
+			valueType: "Double",
+			domain: {},
+			annotations: maps.merge({ "pl7.app/label": label, "pl7.app/format": format }, extra)
+		}
+	}
+}
+
+// The end point's class, repeated on every row of its path, so a chart can colour or filter by
+// it as the classic plots do. Design mode has the Non Binder classic mode leaves off its list.
+qualityColumn := {
+	column: "EnrichmentQuality",
+	id: "enrichment_quality",
+	allowNA: true,
+	spec: {
+		name: "pl7.app/enrichmentQuality",
+		valueType: "String",
+		domain: {},
+		annotations: {
+			"pl7.app/label": "Enrichment Quality",
+			"pl7.app/isDiscreteFilter": "true",
+			"pl7.app/discreteValues": "[\"Stable Binder\", \"Rescuer\", \"Parasite\", \"Weak Binder\", \"Non Binder\"]",
+			"pl7.app/table/visibility": "default"
+		}
+	}
+}
+
+// The rounds in path order, each once at its first appearance, as design_plots.py names them.
+// The plots order their x axis by this, since the names alone sort wrong ("R10" before "R2").
+roundOrder := func(plan) {
+	stepOf := {}
+	for p in plan.positions {
+		step := p.step
+		if is_undefined(step) || step == "" {
+			step = is_undefined(p.name) || p.name == "" ? p.label : p.name
+		}
+		stepOf[p.id] = step
+	}
+	order := []
+	seen := {}
+	for t in plan.tracks {
+		for pid in t.positions {
+			if is_undefined(seen[stepOf[pid]]) {
+				seen[stepOf[pid]] = true
+				order = append(order, stepOf[pid])
+			}
+		}
+	}
+	return order
+}
+
+// Line and bar plots: top clones' frequency along each path of the plan. The path axis only
+// where the plan holds more than one: a single path facetted by itself is a strip with one title.
+freqColumns := func(abundanceSpec, plan) {
+	condition := stringAxis("Condition", "pl7.app/condition", "Position")
+	condition.spec.annotations["pl7.app/discreteValues"] = string(json.encode(roundOrder(plan)))
+	axes := [
+		{ column: "elementId", spec: abundanceSpec.axesSpec[1] },
+		condition
+	]
+	if len(plan.tracks) > 1 {
+		axes = append(axes, stringAxis("Track", PATH_AXIS, "Path"))
+	}
+	return {
+		axes: axes,
+		columns: [
+			doubleColumn("Frequency", "frequency", "pl7.app/frequency", "Frequency", ".2e", {}),
+			doubleColumn("EnrichmentVsBaseline", "enrichmentVsBaseline", "pl7.app/enrichmentVsBaseline",
+				"Enrichment vs Baseline", ".2f", {}),
+			qualityColumn
+		],
+		storageFormat: "Parquet",
+		partitionKeyLength: 0
+	}
+}
+
+// Bubble plot: top clones' enrichment in every comparison of the plan, facetted by the same
+// path axis as the line and bar plots, so one chart's strips line up with the other's. Two
+// paths read side by side, which the dropdown this once was cannot show at once.
+bubbleColumns := func(abundanceSpec, tracks) {
+	axes := [
+		{ column: "elementId", spec: abundanceSpec.axesSpec[1] },
+		stringAxis("Comparison", COMPARISON_AXIS, "Comparison")
+	]
+	if tracks > 1 {
+		axes = append(axes, stringAxis("Track", PATH_AXIS, "Path"))
+	}
+	return {
+		axes: axes,
+		columns: [
+			doubleColumn("Frequency_Numerator", "NumeratorFrequency", "pl7.app/numerator-frequency",
+				"Numerator Frequency", ".2e", {}),
+			doubleColumn("Enrichment", "enrichment", "pl7.app/enrichment", "Enrichment", ".2f", {}),
+			qualityColumn
+		],
+		storageFormat: "Parquet",
+		partitionKeyLength: 0
+	}
+}
+
+// The paths the control scatter draws on: those holding the end point of a score with controls,
+// as design_plots.py places each score's rows.
+// How many paths the control scatter draws: one per score with a control measured by Log2FC.
+controlTracks := func(plan) {
+	n := 0
+	for s in plan.scores {
+		for c in s.controls {
+			if len(c.positions) > 1 {
+				n += 1
+				break
+			}
+		}
+	}
+	return n
+}
+
+// Control scatter: every clone's target enrichment against its highest control, by score. The
+// path axis beside it, facetted as the other plots are: an arm with no line of its own holds
+// several end points on one path, so the two do not always say the same thing. Only where the
+// scatter has two paths to tell apart.
+controlColumns := func(abundanceSpec, plan) {
+	tracks := controlTracks(plan)
+	toPlot := { "pl7.app/toPlot": "true" }
+	axes := [
+		{ column: "elementId", spec: abundanceSpec.axesSpec[1] },
+		stringAxis("Score", SCORE_AXIS, "Score")
+	]
+	if tracks > 1 {
+		axes = append(axes, stringAxis("Track", PATH_AXIS, "Path"))
+	}
+	return {
+		axes: axes,
+		columns: [
+			doubleColumn("TargetEnrichment", "maxenrichment", "pl7.app/maxEnrichment",
+				"Target Log2FC", ".2f", toPlot),
+			doubleColumn("MaxNegControlEnrichment", "maxnegcontrolenrichment",
+				"pl7.app/maxNegControlEnrichment", "Control max Log2FC", ".2f", toPlot),
+			doubleColumn("Frequency", "frequency", "pl7.app/frequency", "Target frequency", ".2e", toPlot),
+			{
+				column: "BindingSpecificity",
+				id: "binding_specificity",
+				allowNA: true,
+				spec: {
+					name: "pl7.app/vdj/bindingSpecificity",
+					valueType: "String",
+					domain: {},
+					annotations: { "pl7.app/label": "Binding Specificity", "pl7.app/toPlot": "true" }
+				}
+			}
+		],
+		storageFormat: "Parquet",
+		partitionKeyLength: 0
+	}
+}
+
+export ll.toStrict({
+	PATH_AXIS: PATH_AXIS,
+	SCORE_AXIS: SCORE_AXIS,
+	roundOrder: roundOrder,
+	controlTracks: controlTracks,
+	freqColumns: freqColumns,
+	bubbleColumns: bubbleColumns,
+	controlColumns: controlColumns
+})

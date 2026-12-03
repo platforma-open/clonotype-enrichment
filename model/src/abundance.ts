@@ -1,6 +1,7 @@
 import type {
   ColumnUniversalId,
   DatasetSelection,
+  GlobalPObjectId,
   PlRef,
   RelaxedColumnSelector,
 } from "@platforma-sdk/model";
@@ -50,6 +51,23 @@ export function parseRunColumn(value: unknown): ColumnUniversalId | undefined {
   if (isColumnUniversalId(value)) return value;
   if (isPlRef(value)) return toColumnId(value);
   return undefined;
+}
+
+/** Labels for the abundance dropdown: the dataset the column came from, then the column itself. */
+export const ABUNDANCE_LABELS = {
+  includeNativeLabel: true,
+  addLabelAsSuffix: true,
+  forceTraceElements: ["milaboratories.samples-and-data/dataset"],
+};
+
+/** A design and the input it runs over, as one dropdown value: design mode picks the pair in a
+ *  single choice, so the design, the column and its subset travel together. */
+export function designInputValue(
+  designId: GlobalPObjectId,
+  abundanceRef: ColumnUniversalId,
+  filterRef?: ColumnUniversalId,
+): string {
+  return JSON.stringify([designId, abundanceRef, filterRef ?? null]);
 }
 
 /** Primary raw abundances per sample: the first of exactly two axes is the sample. */

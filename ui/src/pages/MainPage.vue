@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type {
+  BlockData,
   ParentRunSummary,
   SampleValues,
 } from "@platforma-open/milaboratories.clonotype-enrichment.model";
@@ -7,10 +8,16 @@ import {
   buildMetadataValuePickers,
   defaultSubtitle,
   deriveMetadataValues,
+  designIdOf,
   fromDatasetSelection,
   toDatasetSelection,
 } from "@platforma-open/milaboratories.clonotype-enrichment.model";
-import type { ColumnUniversalId, ColumnValueOption, DatasetSelection } from "@platforma-sdk/model";
+import type {
+  ColumnUniversalId,
+  ColumnValueOption,
+  DatasetSelection,
+  PlRef,
+} from "@platforma-sdk/model";
 import { getRawPlatformaInstance } from "@platforma-sdk/model";
 import type { ListOption } from "@platforma-sdk/ui-vue";
 import {
@@ -39,6 +46,8 @@ import {
 import { asyncComputed } from "@vueuse/core";
 import { computed, ref, shallowRef, watch, watchEffect } from "vue";
 import { useApp } from "../app";
+import DesignSettings from "./DesignSettings.vue";
+import { useDesignPlan } from "./designPlan";
 import type { SampleValuesState } from "../sample_values";
 import { useSampleValues } from "../sample_values";
 
@@ -164,6 +173,82 @@ watch(conditionsExcludedAlertKey, (key) => {
 
 /** Options of the present-in-rounds filter: the conditions of the current order. */
 const conditionOrderOptions = computed(() => pickers.value?.rounds);
+
+// ---- Experiment design ----
+// The dataset is picked first, as it always was. "Design" then offers the designs that run over
+// it: same sample axis, every sample covered.
+const inputMode = computed({
+  get: () =>
+    app.model.data.inputMode ?? (app.model.data.designRef !== undefined ? "design" : "dataset"),
+  set: (v: "dataset" | "design") => {
+    app.model.data.inputMode = v;
+    if (v === "dataset") setDesign(undefined);
+  },
+});
+const inputModeOptions = [
+  { value: "dataset" as const, label: "Dataset" },
+  { value: "design" as const, label: "Design" },
+];
+const designMode = computed(() => inputMode.value === "design");
+
+const { source: designSource, setDesignData } = useDesignPlan();
+
+/** One entry per design and input that run together: a dataset or one of its subsets, as the
+ *  dataset picker lists them in the other mode. */
+const designInputs = computed(() => designSource.value?.options ?? []);
+/** The design the block holds, as the options name it. */
+const heldDesign = computed(() => {
+  const ref = app.model.data.designRef;
+  return ref && designIdOf(ref);
+});
+const designInputOptions = computed(() =>
+  designInputs.value.map((d) => ({ value: d.value, label: d.label })),
+);
+const designInput = computed(
+  () =>
+    designInputs.value.find(
+      (d) =>
+        d.designId === heldDesign.value &&
+        d.abundanceRef === app.model.data.abundanceRef &&
+        d.filterRef === app.model.data.filterRef,
+    )?.value,
+);
+
+/** The pair, written as one choice: a design and the input its plan reads, subset included. The
+ *  plan is rebuilt even for the same design, as the input names its samples. */
+function setDesignInput(value: string | undefined) {
+  const picked = designInputs.value.find((d) => d.value === value);
+  setDesignData({
+    abundanceRef: picked?.abundanceRef,
+    filterRef: picked?.filterRef,
+    ...designChange(picked?.ref),
+  });
+}
+
+/** A different design makes every choice taken against the previous one meaningless. */
+function designChange(designRef?: PlRef): Partial<BlockData> {
+  if ((designRef && designIdOf(designRef)) === heldDesign.value) return {};
+  return { designRef, designControlEnds: [], designTargetPieces: {} };
+}
+
+function setDesign(designRef?: PlRef) {
+  setDesignData(designChange(designRef));
+}
+
+/** The chosen design is one this dataset no longer covers. Shown, not acted on: the choice is the
+ *  person's to change, and a watcher dropping it would write from every open window. */
+const uncovered = computed(() => (designMode.value ? designSource.value?.uncovered : undefined));
+/** The chosen design cannot be read (its export failed, or its schema is newer than this block). */
+const unreadable = computed(() => (designMode.value ? designSource.value?.unreadable : undefined));
+
+/** Present-in-rounds options: the design's positions in design mode, else the conditions. The
+ *  saved value is the position's id, not its label: a label is a derived name, so renaming a
+ *  sample used to drop the selection on the floor. */
+const roundOptions = computed(() => {
+  if (!designMode.value) return conditionOrderOptions.value;
+  const plan = app.model.data.designPlan;
+  return plan ? plan.positions.map((p) => ({ value: p.id, label: p.label })) : undefined;
+});
 
 /** Options of the target, negative control and library dropdowns. */
 const antigenValues = computed(() => pickers.value?.targetAntigens);
@@ -339,8 +424,11 @@ const createParentStatesTables = () => {
   );
 };
 
-// Check if the output enrichment file is empty
+// Check if the output enrichment file is empty. The shape is read once per handle, and a table
+// still filling reads as no rows, so the run's state is a dependency of its own: the count is
+// taken again once the run ends, and until then nothing is claimed.
 const isEmpty = asyncComputed(async () => {
+  if (app.model.outputs.isRunning) return undefined;
   if (!app.model.outputs.pt.ok || !app.model.outputs.pt.value) return undefined;
   const handle = app.model.outputs.pt.value.fullTableHandle;
   if (!handle) return undefined;
@@ -630,9 +718,11 @@ watchEffect(() => {
   if (pruned.length !== current.length) app.model.data.conditionOrder = pruned;
 });
 
-// Drop stale "present in rounds" selections when the condition order changes.
+// Drop stale "present in rounds" selections when the condition order changes. Design mode picks
+// position ids, which the condition order never holds.
 const conditionOrderKey = computed(() => app.model.data.conditionOrder.join(","));
 watch(conditionOrderKey, () => {
+  if (designMode.value) return;
   const validSet = new Set(app.model.data.conditionOrder);
   const current = app.model.data.FilteringConfig.presentInRounds.rounds;
   const filtered = current.filter((v) => validSet.has(v));
@@ -713,7 +803,20 @@ function failureOf(state: SampleValuesState | undefined): string | undefined {
 
   <PlSlideModal v-model="settingsAreShown">
     <template #title>Settings</template>
+    <PlBtnGroup
+      v-model="inputMode"
+      :options="inputModeOptions"
+      label="Analysis input"
+      :compact="true"
+    >
+      <template #tooltip>
+        <strong>Dataset</strong> compares the conditions you name in the metadata.<br /><br />
+        <strong>Design</strong> takes the comparisons from an experiment design built in Samples &
+        Data, which already knows which samples came from which.
+      </template>
+    </PlBtnGroup>
     <PlDatasetSelector
+      v-if="!designMode"
       v-model="abundanceSelection"
       :options="app.model.outputs.abundanceOptions"
       label="Select abundance"
@@ -721,300 +824,319 @@ function failureOf(state: SampleValuesState | undefined): string | undefined {
       required
     />
     <PlDropdown
-      v-model="app.model.data.conditionColumnRef"
-      :options="app.model.outputs.metadataOptions"
-      :disabled="app.model.data.abundanceRef === undefined"
-      :error="conditionValuesError"
-      label="Condition column"
-      clearable
+      v-else
+      :model-value="designInput"
+      :options="designInputOptions"
+      label="Design and abundance"
       required
+      @update:model-value="setDesignInput"
     />
-
-    <PlAlert v-if="antigensWithEmptyConditions.length > 0" type="error">
-      Some samples matching the
-      <b>{{ labelsOf(antigensWithEmptyConditions).join(", ") }}</b> antigen have empty values in the
-      condition column. Please provide valid condition names in your metadata to include these
-      samples in the analysis.
+    <PlAlert v-if="uncovered" type="warn" icon>
+      That design does not fit this dataset: {{ uncovered.missing }} of its
+      {{ uncovered.total }} samples have no abundance here. Pick another one.
     </PlAlert>
+    <PlAlert v-if="unreadable" type="warn" icon>
+      That design cannot be read: {{ unreadable }}
+    </PlAlert>
+    <DesignSettings v-if="designMode && app.model.data.designRef !== undefined" />
 
-    <PlAccordion multiple>
-      <PlAccordionSection v-model="isConditionOrderOpen" label="Condition Order">
-        <div style="display: flex; margin-bottom: -15px">
-          Define condition order
+    <template v-if="!designMode">
+      <PlDropdown
+        v-model="app.model.data.conditionColumnRef"
+        :options="app.model.outputs.metadataOptions"
+        :disabled="app.model.data.abundanceRef === undefined"
+        :error="conditionValuesError"
+        label="Condition column"
+        clearable
+        required
+      />
+
+      <PlAlert v-if="antigensWithEmptyConditions.length > 0" type="error">
+        Some samples matching the
+        <b>{{ labelsOf(antigensWithEmptyConditions).join(", ") }}</b> antigen have empty values in
+        the condition column. Please provide valid condition names in your metadata to include these
+        samples in the analysis.
+      </PlAlert>
+
+      <PlAccordion multiple>
+        <PlAccordionSection v-model="isConditionOrderOpen" label="Condition Order">
+          <div style="display: flex; margin-bottom: -15px">
+            Define condition order
+            <PlTooltip class="info">
+              <template #label>Define condition order</template>
+              <template #tooltip>
+                <div>
+                  <strong>Order aware selection:</strong> Calculates contrast between an element
+                  (numerator) and each of its preceding elements (denominators). <br /><br />
+                  <strong>Example:</strong> If you select "Cond 1", "Cond 2" and "Cond 3", the
+                  contrasts will be:
+                  <ul>
+                    <li>Cond 2 vs Cond 1</li>
+                    <li>Cond 3 vs Cond 1</li>
+                    <li>Cond 3 vs Cond 2</li>
+                  </ul>
+                  The block will export the highest Enrichment value from all comparisons.
+                </div>
+              </template>
+            </PlTooltip>
+          </div>
+          <PlElementList v-model:items="app.model.data.conditionOrder">
+            <template #item-title="{ item }">
+              <PlValueLabel :value="item" :options="pickers?.conditions" />
+            </template>
+          </PlElementList>
+          <PlBtnGhost
+            v-if="availableToAdd.length > 0 || unavailableConditions.size > 0"
+            @click="resetConditionOrder"
+          >
+            Reset to default
+            <template #append>
+              <PlMaskIcon24 name="reverse" />
+            </template>
+          </PlBtnGhost>
+          <PlAlert
+            v-if="conditionsExcludedByTarget.length > 0"
+            v-model="conditionsExcludedAlertVisible"
+            type="warn"
+            closeable
+          >
+            When <strong>Target</strong> is defined, only target-specific conditions are allowed.
+            Removed: {{ labelsOf(conditionsExcludedByTarget).join(", ") }}.
+          </PlAlert>
+        </PlAccordionSection>
+      </PlAccordion>
+
+      <PlNumberField
+        v-model="app.model.data.enrichmentThreshold"
+        label="Enrichment threshold"
+        :minValue="0.6"
+        :step="0.1"
+        placeholder="2.0"
+        :error-message="
+          app.model.data.enrichmentThreshold === undefined
+            ? 'Value must be higher than 0.6'
+            : undefined
+        "
+      >
+        <template #tooltip>
+          <p><strong>Enrichment threshold (E<sub>thres</sub>)</strong></p>
+          <p>
+            Log2 Fold Change (Log2FC) used to define enriched sequences. A sequence is considered
+            enriched when its Log2FC between conditions is ≥ this value.
+          </p>
+          <p>
+            This value is used to define
+            <strong>Enrichment quality</strong> categories in combination to data-derived
+            percentiles (q):
+          </p>
+          <p>
+            - High threshold: Max Log2FC greater than maximum between enrichment q75 and E<sub
+              >thres</sub
+            ><br />
+            - Stable threshold: Overall Log2FC greater than maximum between enrichment q50 and E<sub
+              >thres</sub
+            ><br />
+            - Low threshold: Max Log2FC greater than enrichment q25<br />
+            - Frequency threshold: Frequency greater than frequency q75<br />
+          </p>
+          <ul>
+            <li><strong>Stable Binder</strong> — high threshold &amp; stable threshold.</li>
+            <li><strong>Rescuer</strong> — high threshold &amp; NOT stable threshold.</li>
+            <li><strong>Parasite</strong> — low threshold &amp; frequency threshold.</li>
+            <li><strong>Weak Binder</strong> — All other sequences.</li>
+          </ul>
+        </template>
+      </PlNumberField>
+
+      <PlRow>
+        <div style="display: flex; align-items: center; gap: 4px">
+          <PlCheckbox
+            v-model="app.model.data.antigenControlConfig.antigenEnabled"
+            :disabled="app.model.data.antigenControlConfig.controlEnabled"
+          >
+            Multiple target dataset
+          </PlCheckbox>
           <PlTooltip class="info">
-            <template #label>Define condition order</template>
+            <template #tooltip>
+              <div>Enable specific target selection for dedicated enrichment analysis.</div>
+            </template>
+          </PlTooltip>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 4px">
+          <PlCheckbox v-model="app.model.data.antigenControlConfig.controlEnabled">
+            Use negative controls
+          </PlCheckbox>
+          <PlTooltip class="info">
             <template #tooltip>
               <div>
-                <strong>Order aware selection:</strong> Calculates contrast between an element
-                (numerator) and each of its preceding elements (denominators). <br /><br />
-                <strong>Example:</strong> If you select "Cond 1", "Cond 2" and "Cond 3", the
-                contrasts will be:
-                <ul>
-                  <li>Cond 2 vs Cond 1</li>
-                  <li>Cond 3 vs Cond 1</li>
-                  <li>Cond 3 vs Cond 2</li>
-                </ul>
-                The block will export the highest Enrichment value from all comparisons.
+                Enables specificity analysis by comparing your target against control samples.<br /><br />
+                You can select multiple negative controls (e.g., irrelevant antigens). The analysis
+                calculates enrichment for each one independently and uses the
+                <strong>maximum value</strong> found across all controls as a baseline for
+                background binding. This helps filter out "sticky" or non-specific sequences that
+                appear in your control samples.
               </div>
             </template>
           </PlTooltip>
         </div>
-        <PlElementList v-model:items="app.model.data.conditionOrder">
-          <template #item-title="{ item }">
-            <PlValueLabel :value="item" :options="pickers?.conditions" />
-          </template>
-        </PlElementList>
-        <PlBtnGhost
-          v-if="availableToAdd.length > 0 || unavailableConditions.size > 0"
-          @click="resetConditionOrder"
-        >
-          Reset to default
-          <template #append>
-            <PlMaskIcon24 name="reverse" />
-          </template>
-        </PlBtnGhost>
-        <PlAlert
-          v-if="conditionsExcludedByTarget.length > 0"
-          v-model="conditionsExcludedAlertVisible"
-          type="warn"
-          closeable
-        >
-          When <strong>Target</strong> is defined, only target-specific conditions are allowed.
-          Removed: {{ labelsOf(conditionsExcludedByTarget).join(", ") }}.
-        </PlAlert>
-      </PlAccordionSection>
-    </PlAccordion>
-
-    <PlNumberField
-      v-model="app.model.data.enrichmentThreshold"
-      label="Enrichment threshold"
-      :minValue="0.6"
-      :step="0.1"
-      placeholder="2.0"
-      :error-message="
-        app.model.data.enrichmentThreshold === undefined
-          ? 'Value must be higher than 0.6'
-          : undefined
-      "
-    >
-      <template #tooltip>
-        <p><strong>Enrichment threshold (E<sub>thres</sub>)</strong></p>
-        <p>
-          Log2 Fold Change (Log2FC) used to define enriched sequences. A sequence is considered
-          enriched when its Log2FC between conditions is ≥ this value.
-        </p>
-        <p>
-          This value is used to define
-          <strong>Enrichment quality</strong> categories in combination to data-derived percentiles
-          (q):
-        </p>
-        <p>
-          - High threshold: Max Log2FC greater than maximum between enrichment q75 and E<sub
-            >thres</sub
-          ><br />
-          - Stable threshold: Overall Log2FC greater than maximum between enrichment q50 and E<sub
-            >thres</sub
-          ><br />
-          - Low threshold: Max Log2FC greater than enrichment q25<br />
-          - Frequency threshold: Frequency greater than frequency q75<br />
-        </p>
-        <ul>
-          <li><strong>Stable Binder</strong> — high threshold &amp; stable threshold.</li>
-          <li><strong>Rescuer</strong> — high threshold &amp; NOT stable threshold.</li>
-          <li><strong>Parasite</strong> — low threshold &amp; frequency threshold.</li>
-          <li><strong>Weak Binder</strong> — All other sequences.</li>
-        </ul>
-      </template>
-    </PlNumberField>
-
-    <PlRow>
-      <div style="display: flex; align-items: center; gap: 4px">
-        <PlCheckbox
-          v-model="app.model.data.antigenControlConfig.antigenEnabled"
-          :disabled="app.model.data.antigenControlConfig.controlEnabled"
-        >
-          Multiple target dataset
-        </PlCheckbox>
-        <PlTooltip class="info">
-          <template #tooltip>
-            <div>Enable specific target selection for dedicated enrichment analysis.</div>
-          </template>
-        </PlTooltip>
-      </div>
-
-      <div style="display: flex; align-items: center; gap: 4px">
-        <PlCheckbox v-model="app.model.data.antigenControlConfig.controlEnabled">
-          Use negative controls
-        </PlCheckbox>
-        <PlTooltip class="info">
-          <template #tooltip>
-            <div>
-              Enables specificity analysis by comparing your target against control samples.<br /><br />
-              You can select multiple negative controls (e.g., irrelevant antigens). The analysis
-              calculates enrichment for each one independently and uses the
-              <strong>maximum value</strong> found across all controls as a baseline for background
-              binding. This helps filter out "sticky" or non-specific sequences that appear in your
-              control samples.
-            </div>
-          </template>
-        </PlTooltip>
-      </div>
-    </PlRow>
-    <PlDropdown
-      v-if="app.model.data.antigenControlConfig.antigenEnabled"
-      v-model="app.model.data.antigenControlConfig.antigenColumnRef"
-      :options="app.model.outputs.metadataOptions"
-      :disabled="app.model.data.abundanceRef === undefined"
-      :error="antigenValuesError"
-      label="Antigen column"
-      clearable
-      required
-    />
-    <PlDropdown
-      v-if="
-        app.model.data.antigenControlConfig.antigenEnabled &&
-        !app.model.data.antigenControlConfig.controlEnabled
-      "
-      v-model="app.model.data.antigenControlConfig.targetAntigen"
-      :options="antigenValues"
-      label="Target"
-    />
-    <PlRow v-if="app.model.data.antigenControlConfig.controlEnabled">
+      </PlRow>
       <PlDropdown
+        v-if="app.model.data.antigenControlConfig.antigenEnabled"
+        v-model="app.model.data.antigenControlConfig.antigenColumnRef"
+        :options="app.model.outputs.metadataOptions"
+        :disabled="app.model.data.abundanceRef === undefined"
+        :error="antigenValuesError"
+        label="Antigen column"
+        clearable
+        required
+      />
+      <PlDropdown
+        v-if="
+          app.model.data.antigenControlConfig.antigenEnabled &&
+          !app.model.data.antigenControlConfig.controlEnabled
+        "
         v-model="app.model.data.antigenControlConfig.targetAntigen"
         :options="antigenValues"
         label="Target"
       />
-      <PlDropdownMulti
-        v-model="app.model.data.antigenControlConfig.negativeAntigens"
-        :style="{ minWidth: '148px' }"
-        :options="negativeAntigenValues"
-        label="Negative control(s)"
-      />
-    </PlRow>
-    <div style="display: flex; align-items: center; gap: 4px">
-      <PlCheckbox
-        v-if="app.model.data.antigenControlConfig.antigenEnabled"
-        v-model="app.model.data.antigenControlConfig.sequencedLibraryEnabled"
-      >
-        Sequenced Library
-      </PlCheckbox>
-      <PlTooltip v-if="app.model.data.antigenControlConfig.antigenEnabled" class="info">
-        <template #tooltip>
-          <div>
-            When enabled, you can select the library from the antigen column values. The samples
-            associated with this library will be used as the reference (baseline) for enrichment
-            fold-change calculations, for both the target antigen and negative controls.
-          </div>
-        </template>
-      </PlTooltip>
-    </div>
-    <PlDropdown
-      v-if="
-        app.model.data.antigenControlConfig.antigenEnabled &&
-        app.model.data.antigenControlConfig.sequencedLibraryEnabled &&
-        (libraryAntigenValues === undefined ||
-          libraryAntigenValues.length > 0 ||
-          unavailableLibraryAntigen !== undefined)
-      "
-      v-model="app.model.data.antigenControlConfig.sequencedLibraryAntigen"
-      :options="libraryAntigenValues"
-      label="Library"
-    />
-    <PlAlert
-      v-if="
-        app.model.data.antigenControlConfig.antigenEnabled &&
-        app.model.data.antigenControlConfig.sequencedLibraryEnabled &&
-        libraryAntigenValues?.length === 0
-      "
-      type="error"
-      icon
-    >
-      No options available. Only antigen column values not used as target or negative controls are
-      shown.
-    </PlAlert>
-    <PlAccordion multiple>
-      <PlAccordionSection
-        v-if="app.model.data.antigenControlConfig.controlEnabled && hasMultiSampleNegativeControl"
-        v-model="isControlOrderOpen"
-        label="Negative Condition Order"
-      >
-        <div style="display: flex; margin-bottom: -15px">
-          Define negative condition order
-          <PlTooltip class="info">
-            <template #label>Define condition order</template>
-            <template #tooltip>
-              <div>
-                <strong>Order aware selection:</strong> Calculates contrast between an element
-                (numerator) and each of its preceding elements (denominators). <br /><br />
-                <strong>Example:</strong> If you select "Cond 1", "Cond 2" and "Cond 3", the
-                contrasts will be:
-                <ul>
-                  <li>Cond 2 vs Cond 1</li>
-                  <li>Cond 3 vs Cond 1</li>
-                  <li>Cond 3 vs Cond 2</li>
-                </ul>
-              </div>
-            </template>
-          </PlTooltip>
-        </div>
-        <PlElementList v-model:items="app.model.data.antigenControlConfig.controlConditionsOrder">
-          <template #item-title="{ item }">
-            <PlValueLabel :value="item" :options="pickers?.controlConditions" />
-          </template>
-        </PlElementList>
-        <PlBtnGhost
-          v-if="availableToAddToControl.length > 0 || unavailableControlConditions.size > 0"
-          @click="resetControlConditionOrder"
+      <PlRow v-if="app.model.data.antigenControlConfig.controlEnabled">
+        <PlDropdown
+          v-model="app.model.data.antigenControlConfig.targetAntigen"
+          :options="antigenValues"
+          label="Target"
+        />
+        <PlDropdownMulti
+          v-model="app.model.data.antigenControlConfig.negativeAntigens"
+          :style="{ minWidth: '148px' }"
+          :options="negativeAntigenValues"
+          label="Negative control(s)"
+        />
+      </PlRow>
+      <div style="display: flex; align-items: center; gap: 4px">
+        <PlCheckbox
+          v-if="app.model.data.antigenControlConfig.antigenEnabled"
+          v-model="app.model.data.antigenControlConfig.sequencedLibraryEnabled"
         >
-          Reset to default
-          <template #append>
-            <PlMaskIcon24 name="reverse" />
+          Sequenced Library
+        </PlCheckbox>
+        <PlTooltip v-if="app.model.data.antigenControlConfig.antigenEnabled" class="info">
+          <template #tooltip>
+            <div>
+              When enabled, you can select the library from the antigen column values. The samples
+              associated with this library will be used as the reference (baseline) for enrichment
+              fold-change calculations, for both the target antigen and negative controls.
+            </div>
           </template>
-        </PlBtnGhost>
-      </PlAccordionSection>
-    </PlAccordion>
-    <PlRow
-      v-if="
-        app.model.data.antigenControlConfig.controlEnabled &&
-        hasMultiSampleNegativeControl &&
-        !(
-          app.model.data.antigenControlConfig.sequencedLibraryEnabled === false &&
-          app.model.data.antigenControlConfig.controlConditionsOrder.length === 1
-        )
-      "
-    >
-      <PlNumberField
-        v-model="app.model.data.antigenControlConfig.controlThreshold"
-        label="Control threshold"
-        :minValue="0"
-        :step="0.1"
-        placeholder="1.0"
+        </PlTooltip>
+      </div>
+      <PlDropdown
+        v-if="
+          app.model.data.antigenControlConfig.antigenEnabled &&
+          app.model.data.antigenControlConfig.sequencedLibraryEnabled &&
+          (libraryAntigenValues === undefined ||
+            libraryAntigenValues.length > 0 ||
+            unavailableLibraryAntigen !== undefined)
+        "
+        v-model="app.model.data.antigenControlConfig.sequencedLibraryAntigen"
+        :options="libraryAntigenValues"
+        label="Library"
+      />
+      <PlAlert
+        v-if="
+          app.model.data.antigenControlConfig.antigenEnabled &&
+          app.model.data.antigenControlConfig.sequencedLibraryEnabled &&
+          libraryAntigenValues?.length === 0
+        "
+        type="error"
+        icon
       >
-        <template #tooltip>
-          <div>
-            Log2 Fold Change (Log2FC) thresholds used to define
-            <strong>Enriched negative control sequences</strong>.<br />
-            A sequence is considered enriched if its Log2FC value between conditions is equal or
-            greater than the threshold. This threshold in combination with
-            <strong>Enrichment threshold</strong> is used to define
-            <strong>Binding Specificity</strong> categories: <br /><br />
-            Target<sub>Max</sub> and Control<sub>Max</sub> are the maximum Log2FC values for the
-            target and control conditions, respectively: <br /><br />
-            - <strong>Antigen-Specific:</strong> Target<sub>Max</sub> ≥ Enrichment Threshold and
-            Control<sub>Max</sub> &lt; Control Threshold.
-            <br />
-            - <strong>Non-Specific:</strong> Target<sub>Max</sub> ≥ Enrichment Threshold and
-            Control<sub>Max</sub> ≥ Control Threshold (indicates "sticky" binders).
-            <br />
-            - <strong>Negative-Control:</strong> Target<sub>Max</sub> &lt; Enrichment Threshold and
-            Control<sub>Max</sub> ≥ Control Threshold.
-            <br />
-            - <strong>Not-Enriched:</strong> Both below thresholds.
+        No options available. Only antigen column values not used as target or negative controls are
+        shown.
+      </PlAlert>
+      <PlAccordion multiple>
+        <PlAccordionSection
+          v-if="app.model.data.antigenControlConfig.controlEnabled && hasMultiSampleNegativeControl"
+          v-model="isControlOrderOpen"
+          label="Negative Condition Order"
+        >
+          <div style="display: flex; margin-bottom: -15px">
+            Define negative condition order
+            <PlTooltip class="info">
+              <template #label>Define condition order</template>
+              <template #tooltip>
+                <div>
+                  <strong>Order aware selection:</strong> Calculates contrast between an element
+                  (numerator) and each of its preceding elements (denominators). <br /><br />
+                  <strong>Example:</strong> If you select "Cond 1", "Cond 2" and "Cond 3", the
+                  contrasts will be:
+                  <ul>
+                    <li>Cond 2 vs Cond 1</li>
+                    <li>Cond 3 vs Cond 1</li>
+                    <li>Cond 3 vs Cond 2</li>
+                  </ul>
+                </div>
+              </template>
+            </PlTooltip>
           </div>
-        </template>
-      </PlNumberField>
-    </PlRow>
+          <PlElementList v-model:items="app.model.data.antigenControlConfig.controlConditionsOrder">
+            <template #item-title="{ item }">
+              <PlValueLabel :value="item" :options="pickers?.controlConditions" />
+            </template>
+          </PlElementList>
+          <PlBtnGhost
+            v-if="availableToAddToControl.length > 0 || unavailableControlConditions.size > 0"
+            @click="resetControlConditionOrder"
+          >
+            Reset to default
+            <template #append>
+              <PlMaskIcon24 name="reverse" />
+            </template>
+          </PlBtnGhost>
+        </PlAccordionSection>
+      </PlAccordion>
+      <PlRow
+        v-if="
+          app.model.data.antigenControlConfig.controlEnabled &&
+          hasMultiSampleNegativeControl &&
+          !(
+            app.model.data.antigenControlConfig.sequencedLibraryEnabled === false &&
+            app.model.data.antigenControlConfig.controlConditionsOrder.length === 1
+          )
+        "
+      >
+        <PlNumberField
+          v-model="app.model.data.antigenControlConfig.controlThreshold"
+          label="Control threshold"
+          :minValue="0"
+          :step="0.1"
+          placeholder="1.0"
+        >
+          <template #tooltip>
+            <div>
+              Log2 Fold Change (Log2FC) thresholds used to define
+              <strong>Enriched negative control sequences</strong>.<br />
+              A sequence is considered enriched if its Log2FC value between conditions is equal or
+              greater than the threshold. This threshold in combination with
+              <strong>Enrichment threshold</strong> is used to define
+              <strong>Binding Specificity</strong> categories: <br /><br />
+              Target<sub>Max</sub> and Control<sub>Max</sub> are the maximum Log2FC values for the
+              target and control conditions, respectively: <br /><br />
+              - <strong>Antigen-Specific:</strong> Target<sub>Max</sub> ≥ Enrichment Threshold and
+              Control<sub>Max</sub> &lt; Control Threshold.
+              <br />
+              - <strong>Non-Specific:</strong> Target<sub>Max</sub> ≥ Enrichment Threshold and
+              Control<sub>Max</sub> ≥ Control Threshold (indicates "sticky" binders).
+              <br />
+              - <strong>Negative-Control:</strong> Target<sub>Max</sub> &lt; Enrichment Threshold
+              and Control<sub>Max</sub> ≥ Control Threshold.
+              <br />
+              - <strong>Not-Enriched:</strong> Both below thresholds.
+            </div>
+          </template>
+        </PlNumberField>
+      </PlRow>
+    </template>
 
     <PlAccordionSection label="Downsampling">
       <PlBtnGroup
@@ -1161,8 +1283,8 @@ function failureOf(state: SampleValuesState | undefined): string | undefined {
       <PlRow v-if="app.model.data.FilteringConfig.presentInRounds.enabled">
         <PlDropdownMulti
           v-model="app.model.data.FilteringConfig.presentInRounds.rounds"
-          label="Conditions"
-          :options="conditionOrderOptions"
+          :label="designMode ? 'Samples' : 'Conditions'"
+          :options="roundOptions"
         />
         <PlDropdown
           v-model="app.model.data.FilteringConfig.presentInRounds.logic"

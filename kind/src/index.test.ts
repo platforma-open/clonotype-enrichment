@@ -79,3 +79,25 @@ describe("antigenControlConfig", () => {
     );
   });
 });
+
+describe("the experiment design", () => {
+  const design = {
+    inputMode: "design",
+    designRef: { __isRef: true, blockId: "samples", name: "design.D1" },
+    designControlMode: "pooled",
+    designControlEnds: ['["S2"]'],
+    designTargetPieces: { "partition:P": '["S3"]' },
+    designThresholdMode: "endpoint",
+    designThresholds: { '["S2"]': 4 },
+  };
+
+  test("travels whole", () => {
+    expect(parse(design)).toEqual(design);
+  });
+
+  test("rejects a design given as a column id rather than a reference", () => {
+    expect(() => parse({ designRef: createGlobalPObjectId("samples", "design.D1") })).toThrow(
+      "'designRef' must be",
+    );
+  });
+});

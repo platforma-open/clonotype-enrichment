@@ -2,6 +2,7 @@ import { assertParamsObject } from "@platforma-sdk/block-kind";
 import { isColumnUniversalId, isColumnValueId, isGlobalPObjectId } from "@platforma-sdk/model";
 import { isBoolean, isPlainObject, isString } from "es-toolkit";
 import { isArray, isNumber } from "es-toolkit/compat";
+import type { PlRef } from "@platforma-sdk/model";
 import type {
   AntigenControlConfig,
   BlockParams,
@@ -112,6 +113,13 @@ function readAntigenControlConfig(config: AntigenControlConfig): AntigenControlC
   return rest;
 }
 
+const isPlRef: Guard<PlRef> = (v): v is PlRef =>
+  isPlainObject(v) && v.__isRef === true && isString(v.blockId) && isString(v.name);
+
+function recordOf<T>(item: Guard<T>): Guard<Record<string, T>> {
+  return (v): v is Record<string, T> => isPlainObject(v) && Object.values(v).every((e) => item(e));
+}
+
 const COLUMN_ID = "a column id of another block's output";
 const OUTPUT_ID = "the result-pool id of another block's output";
 const VALUE_IDS = "an array of column value ids";
@@ -145,6 +153,14 @@ const CONTRACT = {
   enrichmentThreshold: check(isNumber, "a number"),
   pseudoCount: check(isNumber, "a number"),
   additionalEnrichmentExports: check(arrayOf(isString), "an array of strings"),
+
+  inputMode: check(oneOf("dataset", "design"), '"dataset" or "design"'),
+  designRef: check(isPlRef, "a reference to another block's output"),
+  designControlMode: check(oneOf("none", "pooled"), '"none" or "pooled"'),
+  designControlEnds: check(arrayOf(isString), "an array of strings"),
+  designTargetPieces: check(recordOf(isString), "an object of strings"),
+  designThresholdMode: check(oneOf("global", "endpoint"), '"global" or "endpoint"'),
+  designThresholds: check(recordOf(isNumber), "an object of numbers"),
 
   customBlockLabel: check(isString, "a string"),
 } satisfies { [K in keyof BlockParams]-?: Check<NonNullable<BlockParams[K]>> };

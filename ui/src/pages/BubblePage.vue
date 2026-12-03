@@ -31,10 +31,11 @@ const defaultOptions = computed((): PredefinedGraphOption<"bubble">[] | null => 
       inputName: "y",
       selectedSource: enrichmentCol.axesSpec[1],
     },
-    {
-      inputName: "tabBy",
-      selectedSource: enrichmentCol.axesSpec[2],
-    },
+    // A third axis where there is something to split by: the baseline in classic mode, the path
+    // in a design with several. Faceted, so the parts sit side by side.
+    ...(enrichmentCol.axesSpec.length > 2
+      ? [{ inputName: "facetBy" as const, selectedSource: enrichmentCol.axesSpec[2] }]
+      : []),
     {
       inputName: "valueColor",
       selectedSource: enrichmentCol,
@@ -61,8 +62,9 @@ const inputElementAxis = computed(() => {
 
 const dataColumnPredicate = (spec: PColumnSpec) =>
   inputElementAxis.value !== undefined &&
-  spec.axesSpec.length === 3 &&
-  spec.axesSpec[2].name === "pl7.app/Baseline-condition" &&
+  // classic facets by baseline condition, a design by path where it has more than one
+  (spec.axesSpec[1]?.name === "pl7.app/design/comparisonName" ||
+    (spec.axesSpec.length === 3 && spec.axesSpec[2].name === "pl7.app/Baseline-condition")) &&
   !["pl7.app/maxEnrichment", "pl7.app/maxNegControlEnrichment"].includes(spec.name);
 
 const metaColumnPredicate = (spec: PColumnSpec) =>

@@ -11,6 +11,7 @@ import type {
   DatasetOption,
   PFrameHandle,
   PlDataTableStateV2,
+  GlobalPObjectId,
   PlRef,
   PObjectSpec,
   ArgsIssue,
@@ -21,19 +22,32 @@ import {
   ColumnsCollection,
   DataModelBuilder,
   buildDatasetOptions,
+  canonicalizeAxisId,
   columnValueLabel,
   createPFrameForGraphs,
   createPlDataTableStateV2,
   createPlDataTableV3,
   deriveColumnOptions,
+  deriveExperimentDesignOptions,
+  designSamples,
+  experimentDesign,
+  experimentDesignSampleAxis,
   isColumnUniversalId,
+  listExperimentDesigns,
   isColumnValueId,
   isPColumnSpec,
   readAnnotationJson,
 } from "@platforma-sdk/model";
-import { PRIMARY_ABUNDANCE, parseRunColumn, toColumnId } from "./abundance";
+import {
+  ABUNDANCE_LABELS,
+  PRIMARY_ABUNDANCE,
+  designInputValue,
+  parseRunColumn,
+  toColumnId,
+} from "./abundance";
 import { getClonotypeDefinitionOptions } from "./clonotype_definition";
 import { findColumn, getOutputColumns, toIdsAndSpecs, toPColumns } from "./columns";
+import { buildPlan, designIdOf, readDesign, type Design, type Plan } from "./design";
 import { getMetadataOptions } from "./metadata_columns";
 import {
   getAbundanceSamples,
@@ -51,6 +65,7 @@ import type {
 } from "./stored_data";
 import type { ParentInput, ParentNormalization, ParentRunSummary } from "./parentNormalization";
 export type * from "@milaboratories/helpers";
+export * from "./design";
 export { fromDatasetSelection, toDatasetSelection } from "./abundance";
 export type { AbundancePick } from "./abundance";
 export type { ClonotypeColumnOption } from "./clonotype_definition";
@@ -112,13 +127,55 @@ type AntigenControlConfigV4 = AntigenControlConfig & {
   hasMultiConditionNegativeControl: boolean;
 };
 
-type BlockDataV4 = Omit<BlockData, "antigenControlConfig"> & {
+/** Up to `v6` a design was also held by the id its publisher filed it under. */
+type BlockDataV6 = BlockData & { designId?: string };
+
+type BlockDataV4 = Omit<BlockDataV6, "antigenControlConfig"> & {
   antigenControlConfig: AntigenControlConfigV4;
 };
 
 type BlockDataV3 = Omit<BlockDataV4, "subtitleLabel"> & {
   defaultBlockLabel: string;
 };
+
+/** Whether an experiment's control end points are judged against, or left out of, the scores. */
+export type DesignControlMode = "none" | "pooled";
+
+/** Whether one cutoff covers the whole run, or each end point carries its own. */
+export type DesignThresholdMode = "global" | "endpoint";
+
+/** The mode in force. Drafts saved before the switch existed keep the controls they had picked. */
+export function designControlMode(data: {
+  designControlMode?: DesignControlMode;
+  designControlEnds?: string[];
+}): DesignControlMode {
+  return data.designControlMode ?? (data.designControlEnds?.length ? "pooled" : "none");
+}
+
+/** The plan for the block's design choices, with `labels` naming the samples. Called by the UI
+ *  with `designInputOptions`' design and labels, in the handler of the change it plans for. */
+export function planDesign(
+  design: Design,
+  labels: Record<string, string>,
+  data: Pick<
+    BlockData,
+    | "designControlMode"
+    | "designControlEnds"
+    | "designTargetPieces"
+    | "designThresholdMode"
+    | "designThresholds"
+  >,
+) {
+  return buildPlan(
+    design,
+    {
+      controlEnds: designControlMode(data) === "pooled" ? (data.designControlEnds ?? []) : [],
+      targetPieces: data.designTargetPieces ?? {},
+      thresholds: data.designThresholdMode === "endpoint" ? (data.designThresholds ?? {}) : {},
+    },
+    (ids) => ids.map((id) => labels[id] ?? id).join(" + "),
+  );
+}
 
 export type BlockData = {
   customBlockLabel: string;
@@ -150,6 +207,28 @@ export type BlockData = {
   scatterState: GraphMakerState;
   boxState: GraphMakerState;
   excludedAlertDismissedKey?: string;
+
+  // ---- Experiment design ----
+  // The dataset is picked first; a design is then picked over it. When `designRef` is set, the
+  // condition column, condition order and antigen / control settings are not used: the
+  // comparisons come from the design.
+  /** Which input the user is choosing. Held on its own, as the mode is set before the design. */
+  inputMode?: "dataset" | "design";
+  /** The design object in the result pool: the design's only identity (see `designIdOf`). */
+  designRef?: PlRef;
+  /** Whether the end points marked as controls are used at all. */
+  designControlMode?: DesignControlMode;
+  /** End point keys marked as controls (see `posKey`). */
+  designControlEnds?: string[];
+  /** Partition tensor id -> chosen target piece (see `posKey`). */
+  designTargetPieces?: Record<string, string>;
+  /** Whether the enrichment cutoff is one value for the run or one per end point. */
+  designThresholdMode?: DesignThresholdMode;
+  /** End point -> its own enrichment cutoff; read only in "endpoint" mode. */
+  designThresholds?: Record<string, number>;
+  /** The plan built from the choices above (`planDesign`). Written by the UI in the same change
+   *  as a choice, never by a watcher, so an upstream rename does not stale the block. */
+  designPlan?: Plan;
 };
 
 /** Settings part of the block label, shared by the trace label and the subtitle. */
@@ -189,6 +268,11 @@ function withoutNegativeControlFlags(config: AntigenControlConfig): AntigenContr
     ...rest
   } = config as AntigenControlConfigV4;
   return rest;
+}
+
+function withFreeFacetAxes(state: GraphMakerState): GraphMakerState {
+  const axes = state.axesSettings;
+  return { ...state, axesSettings: { ...axes, other: { ...axes?.other, facetSharedBy: "none" } } };
 }
 
 function migrateScatterStateToUmap(state: GraphMakerState): GraphMakerState {
@@ -274,10 +358,22 @@ const dataModel = new DataModelBuilder({ kind })
   }))
   // The negative-control flags only mirrored the picked control conditions; the workflow derives
   // what it needs from those conditions itself.
-  .migrate<BlockData>("v5", (data) => ({
+  .migrate<BlockDataV6>("v5", (data) => ({
     ...data,
     antigenControlConfig: withoutNegativeControlFlags(data.antigenControlConfig),
   }))
+  // The bubble, line and bar plots facet where they tabbed before. Their facets keep their own
+  // axes, since the parts hold different conditions; the shared default meant nothing while tabbed.
+  .migrate<BlockDataV6>("v6", (data) => ({
+    ...data,
+    bubbleState: withFreeFacetAxes(data.bubbleState),
+    lineState: withFreeFacetAxes(data.lineState),
+    stackedState: withFreeFacetAxes(data.stackedState),
+  }))
+  // A design is told apart by its pool address, which `designRef` already held. The publisher's id
+  // is unique only inside its block, and the plan was filed under it, so a plan cannot be shown to
+  // be the held design's and is dropped; "Update plan" builds it again.
+  .migrate<BlockData>("v7", ({ designId: _, designPlan: _plan, ...rest }) => rest)
   // `params` is absent when a block is created by hand rather than from a
   // template, so every field the contract carries keeps its own default.
   .init(({ params }) => ({
@@ -322,6 +418,7 @@ const dataModel = new DataModelBuilder({ kind })
     bubbleState: {
       title: "Enrichment",
       template: "bubble",
+      axesSettings: { other: { facetSharedBy: "none" } },
       layersSettings: {
         bubble: {
           normalizationDirection: null,
@@ -332,6 +429,7 @@ const dataModel = new DataModelBuilder({ kind })
     lineState: {
       title: "Top enriched sequences",
       template: "curve_dots",
+      axesSettings: { other: { facetSharedBy: "none" } },
       currentTab: null,
       layersSettings: {
         curve: {
@@ -342,6 +440,7 @@ const dataModel = new DataModelBuilder({ kind })
     stackedState: {
       title: "Top enriched sequences",
       template: "stackedArea",
+      axesSettings: { other: { facetSharedBy: "none" } },
       currentTab: null,
     },
     scatterState: {
@@ -363,6 +462,44 @@ const DATASET_KEY_AXES: ReadonlySet<string> = new Set([
   "pl7.app/vdj/scClonotypeKey",
   "pl7.app/variantKey",
 ]);
+
+/** The abundance columns this block runs over, each with its subset columns (e.g. Repertoire
+ *  Labeling labels) as filters. Shared by the dataset picker and the design pairs, so both offer
+ *  the same inputs. */
+function abundanceDatasets(ctx: Parameters<typeof buildDatasetOptions>[0]): DatasetOption[] {
+  const isPrimaryAbundance = (spec: PObjectSpec) =>
+    isPColumnSpec(spec) &&
+    spec.axesSpec.length === 2 &&
+    spec.axesSpec[0].name === "pl7.app/sampleId" &&
+    spec.annotations?.["pl7.app/isAbundance"] === "true" &&
+    spec.annotations?.["pl7.app/abundance/normalized"] === "false" &&
+    spec.annotations?.["pl7.app/abundance/isPrimary"] === "true";
+
+  // "<dataset> / <column>", which buildDatasetOptions does not derive: it takes no label options
+  // for the datasets and leaves the column's own label (e.g. "Number of Reads") out. The filters
+  // it derives already read that way, so the two sit in one list.
+  const labeled = deriveColumnOptions(
+    ColumnsCollection(["result_pool"]).filter({ include: PRIMARY_ABUNDANCE }),
+    ABUNDANCE_LABELS,
+  );
+
+  const options =
+    buildDatasetOptions(ctx, {
+      primary: isPrimaryAbundance,
+      // Only subsets keyed by the element axis alone. Cluster abundances get none: the
+      // cluster-mode per-clonotype table could not apply a cluster subset.
+      filter: (spec) =>
+        isPColumnSpec(spec) &&
+        spec.axesSpec.length === 1 &&
+        DATASET_KEY_AXES.has(spec.axesSpec[0].name),
+      requireEnrichments: false,
+    }) ?? [];
+
+  return options.map((option) => {
+    const label = labeled.find((o) => o.id === toColumnId(option.primary.ref))?.label;
+    return label === undefined ? option : { ...option, primary: { ...option.primary, label } };
+  });
+}
 
 export const platforma = BlockModelV3.create({ dataModel, kind })
 
@@ -392,6 +529,24 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
       // The subset's canonical column id, which the workflow stamps as the outputs'
       // `pl7.app/inputSubset`. Absent without a filter, so unfiltered args are unchanged.
       ...(data.filterRef !== undefined && { inputFilter: data.filterRef }),
+      // With a design, the comparisons come from the plan and the workflow takes its design
+      // branch. Absent otherwise, so a run without one keeps its exact args. The key is present
+      // whenever a design is chosen, even where its plan is not built or is left over from
+      // another design, so `argsIssues` can say so rather than the run falling back to the
+      // condition column and quietly computing a classic analysis.
+      ...(data.designRef !== undefined && {
+        design:
+          data.designPlan?.designId === designIdOf(data.designRef) ? data.designPlan : undefined,
+        // the workflow reads the design again and fails the run when it no longer matches the plan
+        designRef: data.designRef,
+        controlThreshold: data.antigenControlConfig.controlThreshold,
+        // only where some control is read by frequency, so other runs keep their exact args
+        ...(data.designPlan?.scores.some((s) =>
+          s.controls.some((c) => c.positions.length === 1),
+        ) && {
+          controlFrequencyThreshold: data.antigenControlConfig.singleControlFrequencyThreshold,
+        }),
+      }),
     };
   })
 
@@ -403,9 +558,18 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     };
 
     if (!abundanceRef) error("Abundance is required");
+    if (args.enrichmentThreshold < 0.6) error("Enrichment threshold must be ≥ 0.6");
+
+    // A design names its own comparisons, so the condition column and the antigen settings are
+    // not read and are not asked for.
+    if ("design" in args) {
+      if (!args.design) error("Finish the design settings");
+      else if (args.design.comparisons.length === 0) error("The design gives no comparisons");
+      return issues;
+    }
+
     if (!conditionColumnRef) error("Condition column is required");
     if (!conditionOrder.length) error("Conditions are required");
-    if (args.enrichmentThreshold < 0.6) error("Enrichment threshold must be ≥ 0.6");
 
     if (antigenControlConfig.antigenEnabled || antigenControlConfig.controlEnabled) {
       if (!antigenControlConfig.antigenColumnRef) error("Antigen column is required");
@@ -456,42 +620,113 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     pseudoCount: data.pseudoCount,
     additionalEnrichmentExports: data.additionalEnrichmentExports,
 
+    // The design and its choices; the plan stays behind (see the kind's BlockParams).
+    inputMode: data.inputMode,
+    designRef: data.designRef,
+    designControlMode: data.designControlMode,
+    designControlEnds: data.designControlEnds,
+    designTargetPieces: data.designTargetPieces,
+    designThresholdMode: data.designThresholdMode,
+    designThresholds: data.designThresholds,
+
     customBlockLabel: data.customBlockLabel,
   }))
-
   // Primary raw abundances, each with its subset columns (e.g. Repertoire Labeling labels) as filters.
-  .output("abundanceOptions", (ctx): DatasetOption[] => {
-    const isPrimaryAbundance = (spec: PObjectSpec) =>
-      isPColumnSpec(spec) &&
-      spec.axesSpec.length === 2 &&
-      spec.axesSpec[0].name === "pl7.app/sampleId" &&
-      spec.annotations?.["pl7.app/isAbundance"] === "true" &&
-      spec.annotations?.["pl7.app/abundance/normalized"] === "false" &&
-      spec.annotations?.["pl7.app/abundance/isPrimary"] === "true";
+  .output("abundanceOptions", (ctx): DatasetOption[] => abundanceDatasets(ctx))
+  // Every design paired with an input it runs over, as one list: the input is one choice rather
+  // than two that have to agree. An input here is what the dataset picker offers in the other
+  // mode, a dataset or one of its subsets, so both modes run over the same material. A pair is
+  // offered only where the design's sample axis is the column's and every sample it names carries
+  // abundance there, so no plan is ever built against samples with no data behind them.
+  .output("designInputOptions", (ctx) => {
+    const options: {
+      value: string;
+      label: string;
+      designId: GlobalPObjectId;
+      ref: PlRef;
+      abundanceRef: ColumnUniversalId;
+      filterRef?: ColumnUniversalId;
+    }[] = [];
+    // Set when the pair the block holds has stopped being offered, so the dropdown reads empty
+    // for a reason the UI can state.
+    let uncovered: { missing: number; total: number } | undefined;
+    // Set when the design the block holds cannot be read, with the reason.
+    let unreadable: string | undefined;
+    const held = ctx.data.designRef && designIdOf(ctx.data.designRef);
+    // What `planDesign` needs, so the UI builds the plan in the same click that changes a choice.
+    const loaded: Record<string, Design> = {};
+    const sampleLabels: Record<string, Record<string, string>> = {};
 
-    // Labels as before, with the column's own label (e.g. "Number of Reads"): buildDatasetOptions
-    // derives them without it and takes no label options for the datasets.
-    const labeled = deriveColumnOptions(
-      ColumnsCollection(["result_pool"]).filter({ include: PRIMARY_ABUNDANCE }),
-      { includeNativeLabel: true },
-    );
-
-    const options =
-      buildDatasetOptions(ctx, {
-        primary: isPrimaryAbundance,
-        // Only subsets keyed by the element axis alone. Cluster abundances get none: the
-        // cluster-mode per-clonotype table could not apply a cluster subset.
-        filter: (spec) =>
-          isPColumnSpec(spec) &&
-          spec.axesSpec.length === 1 &&
-          DATASET_KEY_AXES.has(spec.axesSpec[0].name),
-        requireEnrichments: false,
-      }) ?? [];
-
-    return options.map((option) => {
-      const label = labeled.find((o) => o.id === toColumnId(option.primary.ref))?.label;
-      return label === undefined ? option : { ...option, primary: { ...option.primary, label } };
+    // Each design is its own object in the pool. Its spec carries the sample axis; the samples it
+    // names come from its contents.
+    const listed = listExperimentDesigns();
+    const named = deriveExperimentDesignOptions(listed);
+    const designs = listed.map((design, at) => {
+      const label = named[at]?.label ?? design.ref.name;
+      const found = experimentDesign(design.ref);
+      const name = found?.spec.annotations?.["pl7.app/label"] ?? label;
+      let read: Design | undefined;
+      try {
+        read = readDesign(found?.getData(), design.id, name);
+      } catch (e) {
+        // A failed export or a schema this SDK does not know. Left out, so the others stay offered.
+        if (design.id === held) unreadable = e instanceof Error ? e.message : String(e);
+      }
+      if (read) loaded[design.id] = read;
+      return {
+        ref: design.ref,
+        designId: design.id,
+        label,
+        // `getAxisId` behind this drops an empty domain, so the design's axis and the column's
+        // compare equal however each of the two was written.
+        axis: experimentDesignSampleAxis(design.spec),
+        // Undefined while the contents are still computing, or not readable.
+        samples: read && designSamples(read.data),
+      };
     });
+
+    for (const dataset of abundanceDatasets(ctx)) {
+      const abundanceRef = toColumnId(dataset.primary.ref);
+      const sampleAxis = findColumn(abundanceRef)?.getSpec()?.axesSpec?.[0];
+      if (!sampleAxis) continue;
+      // Sample ids behind the abundance column: the same notion of "this sample has data" the
+      // condition pickers use, so a design is offered over exactly the samples they see. A subset
+      // narrows the elements, never the samples, so the whole dataset answers for all of its own.
+      const listed = getAbundanceSamples({ ...ctx.data, abundanceRef });
+      const samples = listed ? new Set(listed) : undefined;
+      // The dataset itself, then each of its subsets, as the dataset picker lists them.
+      const inputs = [
+        { label: dataset.primary.label, filterRef: undefined },
+        ...(dataset.filters ?? []).map((f) => ({
+          label: f.label,
+          filterRef: toColumnId(f.ref),
+        })),
+      ];
+      for (const design of designs) {
+        if (!design.axis) continue;
+        if (canonicalizeAxisId(design.axis) !== canonicalizeAxisId(sampleAxis)) continue;
+        // Not offered yet, and not reported uncovered either: nothing is known against it.
+        if (!design.samples) continue;
+        // Strict containment: every sample the design names must carry abundance here.
+        const missing = samples ? design.samples.filter((s) => !samples.has(s)).length : 0;
+        if (missing > 0) {
+          if (design.designId === held && abundanceRef === ctx.data.abundanceRef)
+            uncovered = { missing, total: design.samples.length };
+          continue;
+        }
+        sampleLabels[abundanceRef] ??= ctx.resultPool.findLabels(sampleAxis) ?? {};
+        for (const input of inputs)
+          options.push({
+            value: designInputValue(design.designId, abundanceRef, input.filterRef),
+            label: `${design.label} / ${input.label}`,
+            designId: design.designId,
+            ref: design.ref,
+            abundanceRef,
+            ...(input.filterRef !== undefined && { filterRef: input.filterRef }),
+          });
+      }
+    }
+    return { options, uncovered, unreadable, designs: loaded, sampleLabels };
   })
 
   .output("sequenceColumnOptions", (ctx) => {
@@ -574,7 +809,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
 
   // Get all enrichment statistics
   .output("enrichmentStats", (ctx) => {
-    const statsObj = ctx.outputs?.resolve("outStats")?.getDataAsJson();
+    const statsObj = ctx.outputs
+      ?.resolve({ field: "outStats", allowPermanentAbsence: true })
+      ?.getDataAsJson();
     if (!statsObj) return undefined;
 
     const result: Record<string, string> = {};
@@ -665,7 +902,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
 
   // Returns a map of results for plot
   .outputWithStatus("bubblePf", (ctx): PFrameHandle | undefined => {
-    const pCols = getOutputColumns(ctx.outputs?.resolve("bubblePf"))?.getColumns();
+    const pCols = getOutputColumns(
+      ctx.outputs?.resolve({ field: "bubblePf", allowPermanentAbsence: true }),
+    )?.getColumns();
     if (pCols === undefined) {
       return undefined;
     }
@@ -675,7 +914,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
 
   // Returns a list pof PCols for plot defaults
   .output("bubblePCols", (ctx) => {
-    const pCols = getOutputColumns(ctx.outputs?.resolve("bubblePf"))?.getColumns();
+    const pCols = getOutputColumns(
+      ctx.outputs?.resolve({ field: "bubblePf", allowPermanentAbsence: true }),
+    )?.getColumns();
     if (pCols === undefined) {
       return undefined;
     }
@@ -684,7 +925,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
   })
 
   .outputWithStatus("stackedPf", (ctx): PFrameHandle | undefined => {
-    const pCols = getOutputColumns(ctx.outputs?.resolve("stackedPf"))?.getColumns();
+    const pCols = getOutputColumns(
+      ctx.outputs?.resolve({ field: "stackedPf", allowPermanentAbsence: true }),
+    )?.getColumns();
     if (pCols === undefined) {
       return undefined;
     }
@@ -693,7 +936,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
   })
 
   .output("stackedPCols", (ctx) => {
-    const pCols = getOutputColumns(ctx.outputs?.resolve("stackedPf"))?.getColumns();
+    const pCols = getOutputColumns(
+      ctx.outputs?.resolve({ field: "stackedPf", allowPermanentAbsence: true }),
+    )?.getColumns();
     if (pCols === undefined) {
       return undefined;
     }
@@ -702,7 +947,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
   })
 
   .outputWithStatus("linePf", (ctx): PFrameHandle | undefined => {
-    const pCols = getOutputColumns(ctx.outputs?.resolve("linePf"))?.getColumns();
+    const pCols = getOutputColumns(
+      ctx.outputs?.resolve({ field: "linePf", allowPermanentAbsence: true }),
+    )?.getColumns();
     if (pCols === undefined) {
       return undefined;
     }
@@ -735,7 +982,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
   })
 
   .output("filteredTooMuch", (ctx) => {
-    const filteredTooMuch = ctx.outputs?.resolve("filteredTooMuch")?.getDataAsJson() as object;
+    const filteredTooMuch = ctx.outputs
+      ?.resolve({ field: "filteredTooMuch", allowPermanentAbsence: true })
+      ?.getDataAsJson() as object;
     if (typeof filteredTooMuch === "boolean") {
       return filteredTooMuch;
     }
@@ -803,7 +1052,12 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
       { type: "link", href: "/stacked", label: "Frequency Bar Plot" },
     ];
 
-    if (ctx.data.antigenControlConfig.controlEnabled) {
+    // Design mode: a control scatter where some control is measured by Log2FC, as classic shows
+    // it only for a control with more than one condition
+    if (ctx.data.designRef !== undefined) {
+      if (ctx.data.designPlan?.scores.some((s) => s.controls.some((c) => c.positions.length > 1)))
+        sections.push({ type: "link", href: "/scatter", label: "Control Scatter Plot" });
+    } else if (ctx.data.antigenControlConfig.controlEnabled) {
       if (
         ctx.data.antigenControlConfig.controlConditionsOrder.length > 1 ||
         (ctx.data.antigenControlConfig.sequencedLibraryEnabled === true &&

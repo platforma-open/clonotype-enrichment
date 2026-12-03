@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "trajectories": {
+    "trajectory:A_edge": {
+      "positions": [["LIB"], ["A_R1"], ["A_R2"], ["A_R3"], ["A_R4"], ["A_edge"]],
+      "pieceOf": [null, null, null, null, null, null]
+    },
+    "trajectory:A_gen": {
+      "positions": [["LIB"], ["A_R1"], ["A_R2"], ["A_R3"], ["A_R4"], ["A_gen"]],
+      "pieceOf": [null, null, null, null, null, null]
+    },
+    "trajectory:B_R4": {
+      "positions": [["LIB"], ["B_R1"], ["B_R2"], ["B_R3"], ["B_R4"]],
+      "pieceOf": [null, null, null, null, null]
+    },
+    "trajectory:C_R4": {
+      "positions": [["LIB"], ["C_R1"], ["C_R2"], ["C_R3"], ["C_R4"]],
+      "pieceOf": [null, null, null, null, null]
+    }
+  },
+  "partitions": {},
+  "panels": {
+    "panel:LIB": {
+      "anchor": {
+        "material": "LIB",
+        "reads": ["LIB"]
+      },
+      "arms": [
+        {
+          "material": "LIB",
+          "positions": [["A_R1"]],
+          "trajectories": ["trajectory:A_edge", "trajectory:A_gen"]
+        },
+        {
+          "material": "LIB~pan-B-1",
+          "positions": [["B_R1"]],
+          "trajectories": ["trajectory:B_R4"]
+        },
+        {
+          "material": "LIB~pan-C-1",
+          "positions": [["C_R1"]],
+          "trajectories": ["trajectory:C_R4"]
+        }
+      ]
+    },
+    "panel:A_R4": {
+      "anchor": {
+        "material": "A_R4",
+        "reads": ["A_R4"]
+      },
+      "arms": [
+        {
+          "material": "A_R4",
+          "positions": [["A_edge"]],
+          "trajectories": ["trajectory:A_edge"]
+        },
+        {
+          "material": "A_R4~gate-generous",
+          "positions": [["A_gen"]],
+          "trajectories": ["trajectory:A_gen"]
+        }
+      ]
+    }
+  },
+  "recurrence": null,
+  "labels": {
+    "materials": {
+      "LIB": "5",
+      "LIB~pan-B-1": "250",
+      "LIB~pan-C-1": "1",
+      "A_R4": "edge",
+      "A_R4~gate-generous": "generous"
+    },
+    "trajectories": {
+      "trajectory:A_edge": {
+        "axes": [
+          {
+            "cols": ["round"],
+            "values": [["0"], ["1"], ["2"], ["3"], ["4"], ["5"]]
+          }
+        ],
+        "mixed": [
+          {
+            "cols": ["antigen"],
+            "values": [[""], ["PSMA"], ["PSMA"], ["PSMA"], ["PSMA"], ["PSMA"]]
+          },
+          {
+            "cols": ["conc_nM"],
+            "values": [[""], ["5"], ["5"], ["5"], ["5"], ["250"]]
+          },
+          {
+            "cols": ["gate"],
+            "values": [[""], [""], [""], [""], [""], ["edge"]]
+          }
+        ],
+        "within": [],
+        "constant": [],
+        "end": [
+          ["antigen", "PSMA"],
+          ["conc_nM", "250"],
+          ["gate", "edge"]
+        ]
+      },
+      "trajectory:A_gen": {
+        "axes": [
+          {
+            "cols": ["round"],
+            "values": [["0"], ["1"], ["2"], ["3"], ["4"], ["5"]]
+          }
+        ],
+        "mixed": [
+          {
+            "cols": ["antigen"],
+            "values": [[""], ["PSMA"], ["PSMA"], ["PSMA"], ["PSMA"], ["PSMA"]]
+          },
+          {
+            "cols": ["conc_nM"],
+            "values": [[""], ["5"], ["5"], ["5"], ["5"], ["250"]]
+          },
+          {
+            "cols": ["gate"],
+            "values": [[""], [""], [""], [""], [""], ["generous"]]
+          }
+        ],
+        "within": [],
+        "constant": [],
+        "end": [
+          ["antigen", "PSMA"],
+          ["conc_nM", "250"],
+          ["gate", "generous"]
+        ]
+      },
+      "trajectory:B_R4": {
+        "axes": [
+          {
+            "cols": ["round"],
+            "values": [["0"], ["1"], ["2"], ["3"], ["4"]]
+          }
+        ],
+        "mixed": [
+          {
+            "cols": ["antigen"],
+            "values": [[""], ["UCHT1"], ["UCHT1"], ["UCHT1"], ["UCHT1"]]
+          },
+          {
+            "cols": ["conc_nM"],
+            "values": [[""], ["250"], ["250"], ["250"], ["250"]]
+          }
+        ],
+        "within": [],
+        "constant": [],
+        "end": [
+          ["antigen", "UCHT1"],
+          ["conc_nM", "250"]
+        ]
+      },
+      "trajectory:C_R4": {
+        "axes": [
+          {
+            "cols": ["round"],
+            "values": [["0"], ["1"], ["2"], ["3"], ["4"]]
+          }
+        ],
+        "mixed": [
+          {
+            "cols": ["antigen"],
+            "values": [[""], ["UCHT1"], ["UCHT1"], ["UCHT1"], ["UCHT1"]]
+          },
+          {
+            "cols": ["conc_nM"],
+            "values": [[""], ["1"], ["1"], ["1"], ["1"]]
+          }
+        ],
+        "within": [],
+        "constant": [],
+        "end": [
+          ["antigen", "UCHT1"],
+          ["conc_nM", "1"]
+        ]
+      }
+    },
+    "partitions": {},
+    "panels": {
+      "panel:LIB": {
+        "axes": [
+          {
+            "cols": ["conc_nM"],
+            "values": [["5"], ["250"], ["1"]]
+          }
+        ],
+        "mixed": [
+          {
+            "cols": ["antigen"],
+            "values": [["PSMA"], ["UCHT1"], ["UCHT1"]]
+          }
+        ],
+        "within": [],
+        "constant": [["round", "1"]],
+        "end": []
+      },
+      "panel:A_R4": {
+        "axes": [
+          {
+            "cols": ["gate"],
+            "values": [["edge"], ["generous"]]
+          }
+        ],
+        "mixed": [],
+        "within": [],
+        "constant": [
+          ["round", "5"],
+          ["antigen", "PSMA"],
+          ["conc_nM", "250"]
+        ],
+        "end": []
+      }
+    }
+  }
+}
