@@ -38,8 +38,12 @@ export function useDesignPlan() {
     Object.assign(app.model.data, patch, { designPlan: plain(plan) });
   }
 
-  /** The design or the sample names changed upstream since the plan was written. */
+  /** The design or the sample names changed upstream since the plan was written. While an upstream
+   *  block computes, its sample labels are missing and every name would read as changed. */
   const planOutdated = computed(() => {
+    const abundanceRef = app.model.data.abundanceRef;
+    const labels = abundanceRef && source.value?.sampleLabels[abundanceRef];
+    if (!labels || Object.keys(labels).length === 0) return false;
     const plan = view.value?.plan;
     const held = app.model.data.designPlan;
     return (
