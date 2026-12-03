@@ -26,7 +26,7 @@ const app = useApp();
 const { view, setDesignData, planOutdated } = useDesignPlan();
 
 /** One checkbox per end point, control or not, so a control can be unticked again. A control only
- *  subtracts within its own comparison, so the end points are offered one comparison at a time;
+ *  counts within its own comparison, so the end points are offered one comparison at a time;
  *  two panels over separate material would otherwise read as one list of interchangeable ticks.
  *  An end point in two comparisons gets a tick in each, and each tick holds for its own. */
 const ends = computed(() => view.value?.plan?.ends ?? []);
@@ -83,7 +83,7 @@ const controlFrequency = computed({
     }),
 });
 
-/** No control at all, or the ticked end points taken together as the background to subtract. */
+/** No control at all, or the ticked end points as negative controls of every target. */
 const controlMode = computed({
   get: () => designControlMode(app.model.data),
   set: (v: DesignControlMode) => setDesignData({ designControlMode: v }),
@@ -138,14 +138,15 @@ const questions = computed(() => view.value?.questions ?? []);
       <template #tooltip>
         Enables specificity analysis by comparing your target against control end points.<br /><br />
         You can select multiple negative controls (e.g. irrelevant antigens). The analysis
-        calculates enrichment for each one independently and takes the
-        <strong>maximum value</strong> found across all controls. A sequence that clears both its own
-        cutoff and the control cutoff there is called non-specific, and one that clears only the
-        control cutoff a negative control. The enrichment numbers themselves are left as they are,
-        so you can see both what a sequence did and whether its controls explain it.<br /><br />
-        Ticking every end point of an arm makes the arm a control for the other arms. Ticking one
-        end point of an arm that still holds a target makes it a control of its sibling end points
-        only, read from where they part.
+        calculates enrichment for each one independently, the highest Log2FC between any two of its
+        rounds, and takes the <strong>maximum value</strong> found across all controls. A sequence
+        that clears both its own cutoff and the control cutoff there is called non-specific, and one
+        that clears only the control cutoff a negative control. The enrichment numbers themselves
+        are left as they are, so you can see both what a sequence did and whether its controls
+        explain it.<br /><br />
+        Every ticked end point is a control of every target in its comparison. Rounds a control
+        shares with the target are left out of it, so a control in the target's own arm is read from
+        where the two part.
       </template>
     </PlBtnGroup>
     <PlCheckboxGroup

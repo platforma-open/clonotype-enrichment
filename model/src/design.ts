@@ -250,10 +250,9 @@ function panelSummary(design: Design, t: PanelTensor): string {
 // ---------------------------------------------------------------------------
 
 export type DesignChoices = {
-  /** End points the user marked as controls, each in one comparison (see controlKey). An arm
-   *  can hold several end points, and a design can want one of them as the control of another, as
-   *  a sort reads its low gate against its high one, so the choice is per end point rather than
-   *  per arm. Ticking every end point of an arm makes it a control arm. */
+  /** End points the user marked as controls, each in one comparison (see controlKey). Each is a
+   *  negative control of every target in that comparison, as classic's negative antigens are.
+   *  Ticking every end point of an arm makes it a control arm. */
   controlEnds: string[];
   /** Partition tensor id -> key of the chosen target piece (see posKey). */
   targetPieces: Record<string, string>;
@@ -271,16 +270,33 @@ export type PlanPosition = {
   step: string;
   samples: string[];
 };
-/** One trajectory of the comparison, for the frequency plots: its positions in order, and the
- *  comparison group (arm) it belongs to. */
-export type PlanTrack = { label: string; group: string; armId: string; positions: string[] };
+/** One end point's path, for the frequency plots: its run's positions in order, the arm it
+ *  belongs to and the score it is drawn for. */
+export type PlanTrack = {
+  label: string;
+  group: string;
+  armId: string;
+  score: string;
+  positions: string[];
+};
+/**
+ * One classic run (enrichment.py, hybrid_enrichment_analysis). `track` is the samples classic's
+ * target antigen would hold, the arm's samples and the anchor (its library): the clone count and
+ * the rows are the track's. `positions` are the conditions it compares, in order, baseline first;
+ * the filters read only these. Every end point has its own run, and the trunk one more.
+ */
+export type PlanRun = {
+  id: string;
+  /** What the run is: an end point in one comparison (see controlKey), or a trunk. */
+  key: string;
+  track: string[];
+  positions: string[];
+};
 export type PlanComparison = {
   id: string;
-  /** What this comparison is, as its two sample sets. `id` is a running number, so it moves when
-   *  another comparison appears or goes; this does not, and it is what the exported column's
-   *  domain carries, so a block that remembers one of our columns still finds it.
-   *  ponytail: a plain pair of posKeys, long for a pooled side; hash it if a domain value ever
-   *  has to be short. */
+  /** What this comparison is: its run's key and its two sample sets. `id` is a running number, so
+   *  it moves when another comparison appears or goes; this does not, and it is what the exported
+   *  column's domain carries, so a block that remembers one of our columns still finds it. */
   key: string;
   label: string;
   /** Column group in the results: "Trunk", an arm's split name, or "Controls". */
@@ -288,9 +304,22 @@ export type PlanComparison = {
   /** The arm this belongs to, unique across the analyses of one plan. `group` is only its display
    *  name, which two analyses can share ("path" for two unlabeled trajectories). */
   armId: string;
-  kind: "step" | "preference" | "check" | "control";
+  /** The run this is computed in. A step two paths share is computed in each. */
+  run: string;
   num: string;
   den: string;
+};
+/** A negative control, as classic reads a negative antigen: its own track, never filtered, and the
+ *  best of every ordered pair of `positions`, or presence by frequency where it has one. */
+export type PlanControl = {
+  /** posKey of the control end point. */
+  end: string;
+  track: string[];
+  /** The control's baseline, then its own positions: those it shares with the target are left
+   *  out, as a control antigen never shares samples with the target. */
+  positions: string[];
+  /** Set only where this end point's cutoff differs from the run's control threshold. */
+  threshold?: number;
 };
 export type PlanScore = {
   id: string;
@@ -301,11 +330,11 @@ export type PlanScore = {
   group: string;
   /** See PlanComparison.armId. */
   armId: string;
+  run: string;
+  /** The end point against its baseline, in its run: classic's Overall Log2FC. */
   target: string;
-  controls: string[];
-  /** Step comparisons along this end point's own path, for its Max Log2FC. */
-  steps: string[];
-  /** Position ids along the same path, for the frequency its quality is judged on. */
+  controls: PlanControl[];
+  /** Position ids along the end point's path, its run's positions. */
   path: string[];
   /** posKey of the end point, the key its own settings are stored under. */
   end: string;
@@ -316,12 +345,6 @@ export type PlanScore = {
   endName: string;
   /** Set only where this end point's cutoff differs from the run's. */
   threshold?: number;
-  /** A control comparison's own cutoff, by comparison id, where its end point carries one. */
-  controlThresholds?: Record<string, number>;
-  /** Position ids of controls with no baseline to measure them against. A clone counts as present
-   *  in one where its frequency there reaches the run's control frequency cutoff, as classic mode
-   *  reads a control sequenced once. */
-  present?: string[];
 };
 export type PlanArm = {
   split: string;
@@ -333,7 +356,7 @@ export type PlanArm = {
 };
 /** One end point of the comparison, control or not: what the settings offer to tick.
  *  `comparison` names its own comparison, so the settings can offer the end points of one panel
- *  together: a control only ever subtracts within the comparison it sits in. An end
+ *  together: a control only ever counts within the comparison it sits in. An end
  *  point in two comparisons is offered in each, and `key` (see controlKey) is the tick for one. */
 export type PlanEnd = {
   end: string;
@@ -360,6 +383,7 @@ export type Plan = {
   designTensors: DesignTensors;
   comparison: string;
   positions: PlanPosition[];
+  runs: PlanRun[];
   comparisons: PlanComparison[];
   scores: PlanScore[];
   arms: PlanArm[];
@@ -391,23 +415,19 @@ type Segment = {
 /**
  * Builds the plan for one comparison.
  *
- * Panel: one arm per split. Each arm's positions are compared with the arm's
- * baseline (the panel's anchor reads, or the first position of the arm when
- * the anchor was not sequenced), except inside a time course, where each time
- * point is compared with the start of the time course. A position that is a
- * piece of a separation is also compared with the other pieces pooled
- * ("preference"). Positions before the anchor form the trunk.
+ * Panel: one arm per split, read as classic reads one antigen: its track is the arm's samples
+ * and the anchor, its library. Every end point is one classic run over that track, its conditions
+ * the path from the arm's baseline (the anchor reads, or the arm's first position when the anchor
+ * was not sequenced) to the end point. A trajectory alone is one arm whose track is itself.
+ * Positions before the anchor form the trunk, a run of its own.
  *
- * Each arm that is not a control gets one score per end position: the end
- * position against its baseline, minus the highest enrichment of any control
- * comparison (negatives counted as 0). Controls are every comparison of the
- * control arms and, when the end position is a piece of a separation, the
- * other pieces against the same baseline. A control arm of one sample with no baseline has no
- * comparison, so it counts by frequency instead (see PlanScore.present).
+ * Each end point not ticked as a control gets one score, the columns classic computes for its one
+ * target. Every ticked end point of the comparison is a negative control of every score (see
+ * PlanControl). One with no baseline counts by frequency, as classic reads a control sequenced
+ * once.
  *
- * Where trajectories of one arm end in different pieces of the same
- * separation, the design cannot tell which piece is the target, so the user
- * is asked.
+ * Where trajectories of one arm end in different pieces of the same separation, the design cannot
+ * tell which piece is the target, so the user is asked.
  */
 
 function planTensor(
@@ -421,7 +441,7 @@ function planTensor(
     return { questions: [], error: "This comparison type is not supported yet" };
 
   const names = new Names(design, label);
-  const b = new PlanBuilder(design, names);
+  const b = new PlanBuilder(names);
   // Collect arms as (split, display name, segments)
   type ArmIn = { split: string; name: string; segments: Segment[]; firstPositions: Position[] };
   const arms: ArmIn[] = [];
@@ -500,37 +520,68 @@ function planTensor(
   if (unanswered.length)
     return { questions, error: `Choose: ${unanswered.map((q) => q.label).join(", ")}` };
 
-  // Trunk comparisons (panel only)
+  // Trunk (panel only): the positions up to the anchor, a run of its own.
   if (trunk) {
     const t = trunk.trajectory;
     const anchorIdx = t.positions.findIndex((p) => baseline && posKey(p) === posKey(baseline));
-    const start = t.positions[0];
+    const ps = t.positions
+      .slice(0, anchorIdx + 1)
+      .filter((p) => p.length > 0)
+      .map((p) => b.pos(p));
     const g: Group = { group: "Trunk", prefix: "", id: `${tensorId}#trunk` };
-    for (let i = 1; i <= anchorIdx; i++) b.step(g, t.positions[i], start);
-    for (let i = 0; i <= anchorIdx; i++) b.preference(g, t, i);
+    b.run(g, `${tensorId}#trunk`, ps, ps);
   }
 
-  // Arm comparisons
+  // End points, each with the path classic would compare: the baseline, then every position the
+  // material passed through on the way to the end.
   const armEnds: {
     split: string;
     end: Position;
-    base: Position;
-    t: TrajectoryTensor;
-    i: number;
-    steps: string[];
-    path: string[];
+    t?: TrajectoryTensor;
+    path: Position[];
     /** No baseline: the arm's one sample and nothing it can be measured against. */
     alone?: true;
   }[] = [];
-  const armComparisons = new Map<string, string[]>();
-  // What tells one end point from another: the arm it ran in, then the position it ends at. Either
-  // alone repeats itself once a design has several arms ending in the same round.
-  /**
-   * What tells one end point of an arm from the others: the end-label columns every one of the
-   * arm's trajectories carries with a differing value. The position's own name is no use where
-   * the lines run in parallel to the same round, as the gates of one sort all end in the same
-   * round and are told apart only by the gate, which is in the end label.
-   */
+  for (const arm of arms) {
+    const segs = arm.segments.filter((s) => !dropped.has(s));
+    if (segs.length === 0)
+      // An arm with nothing after its first material: each piece against the baseline
+      for (const p of arm.firstPositions) {
+        if (!p.length) continue;
+        // a control sequenced once off an unsequenced library still says what sticks anyway
+        if (!baseline) armEnds.push({ split: arm.split, end: p, path: [p], alone: true });
+        else armEnds.push({ split: arm.split, end: p, path: [baseline, p] });
+      }
+    for (const s of segs) {
+      const t = s.trajectory;
+      const first = baseline ? s.from : s.from + 1;
+      armEnds.push({
+        split: arm.split,
+        end: t.positions[t.positions.length - 1]!,
+        t,
+        path: [baseline ?? t.positions[s.from]!, ...t.positions.slice(first)].filter(
+          (p) => p.length > 0,
+        ),
+      });
+    }
+  }
+  /** The samples classic's target antigen would hold: the anchor, then the arm's own, every
+   *  fraction included, as an antigen's track holds every sample of that antigen. */
+  const trackOf = (arm: ArmIn): string[] => [
+    ...new Set(
+      [
+        ...(baseline ? [baseline] : []),
+        ...arm.firstPositions,
+        ...arm.segments.flatMap((s) => s.trajectory.positions.slice(s.from)),
+      ]
+        .filter((p) => p.length > 0)
+        .map((p) => b.pos(p)),
+    ),
+  ];
+  // What tells one end point of an arm from the others: the end-label columns every one of the
+  // arm's trajectories carries with a differing value. The position's own name is no use where
+  // the lines run in parallel to the same round, as the gates of one sort all end in the same
+  // round and are told apart only by the gate, which is in the end label.
   const tellApart = (split: string): string[] => {
     const ends = armEnds.filter((e) => e.split === split && e.t);
     if (ends.length < 2) return [];
@@ -559,78 +610,7 @@ function planTensor(
     id: `${tensorId}#${arm.split}`,
     prefix: names.derived && arm.name ? `${arm.name}: ` : "",
   });
-  for (const arm of arms) {
-    const g = groupOf(arm);
-    const ids: string[] = [];
-    const segs = arm.segments.filter((s) => !dropped.has(s));
-    if (segs.length === 0) {
-      // An arm with nothing after its first material: compare each piece with the baseline
-      for (const p of arm.firstPositions) {
-        if (!baseline) {
-          // a control sequenced once off an unsequenced library still says what sticks anyway
-          if (p.length)
-            armEnds.push({
-              split: arm.split,
-              end: p,
-              base: p,
-              t: undefined as never,
-              i: -1,
-              steps: [],
-              // never scored, so it has no path to judge quality on
-              path: [],
-              alone: true,
-            });
-          continue;
-        }
-        const id = b.step(g, p, baseline);
-        if (id) ids.push(id);
-        armEnds.push({
-          split: arm.split,
-          end: p,
-          base: baseline,
-          t: undefined as never,
-          i: -1,
-          steps: id ? [id] : [],
-          path: [b.pos(baseline), b.pos(p)],
-        });
-      }
-    }
-    for (const s of segs) {
-      const t = s.trajectory;
-      const armBase = baseline ?? t.positions[s.from];
-      const first = baseline ? s.from : s.from + 1;
-      const segSteps: string[] = [];
-      // Every position is measured against the arm's baseline. The design no longer publishes
-      // what kind of step each one was, so a course-relative baseline would have to be read
-      // from the trajectory's labels instead; see the note in the handoff.
-      const base = armBase;
-      for (let i = first; i < t.positions.length; i++) {
-        const id = b.step(g, t.positions[i], base);
-        if (id) {
-          ids.push(id);
-          if (b.kindOf(id) === "step") segSteps.push(id);
-        }
-        const pref = b.preference(g, t, i);
-        if (pref) ids.push(pref);
-      }
-      const last = t.positions.length - 1;
-      armEnds.push({
-        split: arm.split,
-        end: t.positions[last],
-        base,
-        t,
-        i: last,
-        steps: segSteps,
-        // the baseline first, then everything the material passed through on the way to the end
-        path: [armBase, ...t.positions.slice(first)]
-          .filter((p) => p.length > 0)
-          .map((p) => b.pos(p)),
-      });
-    }
-    armComparisons.set(arm.split, ids);
-  }
 
-  // Scores
   // What tells this comparison from the others in the plan, which the settings group the end
   // points under: where it measures from, as the score labels say it, else what it holds still.
   const comparison = baseline
@@ -641,28 +621,14 @@ function planTensor(
   // still counts in every comparison the end point is in.
   const isControl = (e: { end: Position }) =>
     controlSet.has(controlKey(tensorId, posKey(e.end))) || controlSet.has(posKey(e.end));
-  // Only an arm whose every end point is ticked is a control arm. A ticked end point in an arm that
-  // still holds a target is a control of its siblings only, and the comparison of the point where
-  // they part already reads it against them; its path is the target arm's own history.
-  const isControlArm = (split: string) => {
-    const ends = armEnds.filter((e) => e.split === split);
-    return ends.length > 0 && ends.every(isControl);
-  };
-  // Every step along a control arm's path, pooled with the others: a sequence counts as a hit only
-  // where it beat the best of them.
-  // Which control end point each control comparison speaks for, so the end point's own cutoff can
-  // follow it into the specificity classes. A sibling fraction is registered where it is made.
-  const controlEndOf = new Map<string, string>();
-  for (const e of armEnds.filter((e) => isControl(e) && isControlArm(e.split)))
-    for (const id of e.steps) if (b.kindOf(id) === "step") controlEndOf.set(id, posKey(e.end));
-  const controlIds = [...controlEndOf.keys()];
-  const present = armEnds
-    .filter((e) => e.alone && isControl(e) && isControlArm(e.split))
-    .map((e) => b.pos(e.end));
+  const controlEnds = armEnds.filter(isControl);
+
   const armOut: PlanArm[] = [];
   const endOut: PlanEnd[] = [];
+  const tracks: PlanTrack[] = [];
   for (const arm of arms) {
     const g = groupOf(arm);
+    const track = trackOf(arm);
     const ends = armEnds.filter((e) => e.split === arm.split);
     const controls = ends.filter(isControl).length;
     armOut.push({
@@ -673,94 +639,74 @@ function planTensor(
     });
     for (const e of ends) {
       const where = endOf(arm.split, e.t, e.end);
-      if (isControl(e) || e.alone) {
-        endOut.push({
-          end: posKey(e.end),
-          key: controlKey(tensorId, posKey(e.end)),
-          name: endName(g.group, where),
-          role: isControl(e) ? "control" : "target",
-          comparison,
-          tensor: tensorId,
-          ...(e.alone && { presence: true as const }),
-        });
-        continue;
-      }
-      const target = b.step(g, e.end, e.base, true);
-      if (!target) continue;
-      const siblings = e.t ? b.siblingsOf(e.t, e.i) : [];
-      const sibControls: string[] = [];
-      for (const p of siblings) {
-        const id = b.control(g, p, e.base);
-        if (!id) continue;
-        sibControls.push(id);
-        controlEndOf.set(id, posKey(p));
-      }
-      // A control that shares a step with this end point cannot speak against it: where the two
-      // ran together, whatever rose did so in both. Dropping those leaves the control saying only
-      // what happened after they parted.
-      const own = new Set([...e.steps, target]);
-      const pooled = controlIds.filter((id) => !own.has(id));
-      // The end point against its baseline, which is classic mode's Overall Log2FC, named as
-      // classic names it. Controls never change this number; they decide Binding Specificity.
-      const name =
-        ends.length > 1 ? `Overall Log2FC, ${g.group} · ${where}` : `Overall Log2FC, ${g.group}`;
-      const controls = [...pooled, ...sibControls];
-      // A control end point's own cutoff, under the comparison that carries it. Every end point
-      // can hold one, a control included: a control is judged present or absent by the same kind
-      // of number its targets are judged by, and the two need not agree.
-      const controlThresholds: Record<string, number> = {};
-      for (const id of controls) {
-        const own = choices.thresholds?.[controlEndOf.get(id) ?? ""];
-        if (own !== undefined) controlThresholds[id] = own;
-      }
-      const sid = b.score(
-        name,
-        arm.split,
-        g.group,
-        g.id,
-        target,
-        controls,
-        // the end point's own comparison counts towards its Max Log2FC, and `score` dedupes
-        [...e.steps, target],
-        e.path,
-        posKey(e.end),
-        endName(g.group, where),
-        choices.thresholds?.[posKey(e.end)],
-        controlThresholds,
-        present,
-      );
+      const name = endName(g.group, where);
+      const key = controlKey(tensorId, posKey(e.end));
       endOut.push({
         end: posKey(e.end),
-        key: controlKey(tensorId, posKey(e.end)),
-        name: endName(g.group, where),
-        role: "target",
+        key,
+        name,
+        role: isControl(e) ? "control" : "target",
         comparison,
         tensor: tensorId,
+        ...(e.alone && { presence: true as const }),
+      });
+      if (e.alone) continue;
+      // An arm's end points share their first steps, and each computes them in its own run, so
+      // its comparison labels say whose they are.
+      const run = b.run(
+        ends.length > 1 ? { ...g, prefix: `${name}: ` } : g,
+        key,
+        track,
+        e.path.map((p) => b.pos(p)),
+      );
+      if (isControl(e) || run.target === undefined) continue;
+
+      const own = new Set(e.path.map(posKey));
+      const scoreControls: PlanControl[] = [];
+      for (const c of controlEnds) {
+        const positions = c.alone
+          ? [c.end]
+          : [c.path[0]!, ...c.path.slice(1).filter((p) => !own.has(posKey(p)))];
+        if (!c.alone && positions.length < 2) continue;
+        const cut = c.alone ? undefined : choices.thresholds?.[posKey(c.end)];
+        scoreControls.push({
+          end: posKey(c.end),
+          track: trackOf(arms.find((a) => a.split === c.split)!),
+          positions: positions.map((p) => b.pos(p)),
+          ...(cut !== undefined && { threshold: cut }),
+        });
+      }
+      // Plain "Overall Log2FC", as classic names the end point against its baseline.
+      const label =
+        ends.length > 1 ? `Overall Log2FC, ${g.group} · ${where}` : `Overall Log2FC, ${g.group}`;
+      const threshold = choices.thresholds?.[posKey(e.end)];
+      const sid = `s${b.scores.length + 1}`;
+      b.scores.push({
+        id: sid,
+        label,
+        arm: arm.split,
+        group: g.group,
+        armId: g.id,
+        run: run.id,
+        target: run.target,
+        controls: scoreControls,
+        path: run.positions,
+        end: posKey(e.end),
+        endName: name,
+        ...(threshold !== undefined && { threshold }),
       });
       armOut[armOut.length - 1]!.score ??= sid;
-    }
-  }
-
-  // Tracks: every trajectory that ends in a target, so the frequency plots can follow each one. An
-  // arm with no trajectory is its baseline then its pieces. A control end point has no score and so
-  // no top sequences of its own, and counting it would leave a design with one target facetted by a
-  // single path.
-  const tracks: PlanTrack[] = [];
-  for (const arm of arms) {
-    const { group, id: armId } = groupOf(arm);
-    const name = tensor.type === "trajectory" ? "Path" : group;
-    // the segments the comparisons keep: a fraction not chosen as the target has no path
-    const segs = arm.segments.filter((s) => !dropped.has(s));
-    const pathsOf: { positions: Position[]; t?: TrajectoryTensor }[] = segs.length
-      ? segs.map((s) => ({ positions: s.trajectory.positions, t: s.trajectory }))
-      : [{ positions: [...(baseline ? [baseline] : []), ...arm.firstPositions] }];
-    for (const { positions: ps, t } of pathsOf) {
-      const live = ps.filter((p) => p.length);
-      if (live.length === 0 || isControl({ end: live[live.length - 1]! })) continue;
-      let label =
-        pathsOf.length > 1 ? `${name} · ${endOf(arm.split, t, live[live.length - 1]!)}` : name;
-      if (tracks.some((t) => t.label === label)) label = `${label} (${tracks.length + 1})`;
-      tracks.push({ label, group, armId, positions: live.map((p) => b.pos(p)) });
+      const base = tensor.type === "trajectory" ? "Path" : g.group;
+      let trackLabel = ends.length > 1 ? `${base} · ${where}` : base;
+      if (tracks.some((t) => t.label === trackLabel))
+        trackLabel = `${trackLabel} (${tracks.length + 1})`;
+      tracks.push({
+        label: trackLabel,
+        group: g.group,
+        armId: g.id,
+        score: sid,
+        positions: run.positions,
+      });
     }
   }
 
@@ -773,6 +719,7 @@ function planTensor(
       designTensors,
       comparison: tensorId,
       positions: b.positions,
+      runs: b.runs,
       comparisons: b.comparisons,
       scores: b.scores,
       arms: armOut,
@@ -817,18 +764,18 @@ export function buildPlan(design: Design, choices: DesignChoices, label: Labeler
 
 /**
  * Several tensors' plans as one. Ids are per plan, so they are handed out again here; a position
- * or a comparison the plans share is kept once, which is what makes the ids worth rewriting rather
- * than prefixing. Labels are made unique the same way the builder does it within a plan.
+ * the plans share is kept once, which is what makes the ids worth rewriting rather than
+ * prefixing. Labels are made unique the same way the builder does it within a plan.
  */
 function mergePlans(plans: Plan[], comparedIn: Map<string, number>): Plan {
   const positions: PlanPosition[] = [];
+  const runs: PlanRun[] = [];
   const comparisons: PlanComparison[] = [];
   const scores: PlanScore[] = [];
   const arms: PlanArm[] = [];
   const ends: PlanEnd[] = [];
   const tracks: PlanTrack[] = [];
   const byPosition = new Map<string, string>();
-  const byComparison = new Map<string, string>();
   const taken = new Set<string>();
   const once = (text: string, id: string) => {
     const unique = taken.has(text) ? `${text} (${id})` : text;
@@ -869,24 +816,30 @@ function mergePlans(plans: Plan[], comparedIn: Map<string, number>): Plan {
       }
       position.set(p.id, id);
     }
+    const ids = (ps: string[]) => ps.map((p) => position.get(p)!);
+    const run = new Map<string, string>();
+    for (const r of plan.runs) {
+      const id = `r${runs.length + 1}`;
+      run.set(r.id, id);
+      runs.push({ ...r, id, track: ids(r.track), positions: ids(r.positions) });
+    }
     const comparison = new Map<string, string>();
     for (const c of plan.comparisons) {
-      let id = byComparison.get(c.key);
-      if (id === undefined) {
-        id = `c${comparisons.length + 1}`;
-        byComparison.set(c.key, id);
-        comparisons.push({
-          ...c,
-          id,
-          label: once(c.label, id),
-          num: position.get(c.num)!,
-          den: position.get(c.den)!,
-        });
-      }
+      const id = `c${comparisons.length + 1}`;
+      comparisons.push({
+        ...c,
+        id,
+        label: once(c.label, id),
+        run: run.get(c.run)!,
+        num: position.get(c.num)!,
+        den: position.get(c.den)!,
+      });
       comparison.set(c.id, id);
     }
+    const score = new Map<string, string>();
     for (const s of plan.scores) {
       const id = `s${scores.length + 1}`;
+      score.set(s.id, id);
       const target = comparison.get(s.target)!;
       const den = comparisons.find((c) => c.id === target)!.den;
       // Each comparison names its arms by what tells them apart there, so two scores of one end
@@ -898,17 +851,14 @@ function mergePlans(plans: Plan[], comparedIn: Map<string, number>): Plan {
         id,
         label: scoreLabel(text, den, s.end, id),
         column: (comparedIn.get(s.end) ?? 0) > 1 ? controlKey(plan.comparison, s.end) : s.end,
+        run: run.get(s.run)!,
         target,
-        controls: s.controls.map((c) => comparison.get(c)!),
-        // keyed by comparison id too, so renumbered with them
-        ...(s.controlThresholds && {
-          controlThresholds: Object.fromEntries(
-            Object.entries(s.controlThresholds).map(([c, v]) => [comparison.get(c)!, v]),
-          ),
-        }),
-        steps: s.steps.map((c) => comparison.get(c)!),
-        path: s.path.map((p) => position.get(p)!),
-        ...(s.present && { present: s.present.map((p) => position.get(p)!) }),
+        controls: s.controls.map((c) => ({
+          ...c,
+          track: ids(c.track),
+          positions: ids(c.positions),
+        })),
+        path: ids(s.path),
       });
     }
     arms.push(...plan.arms);
@@ -917,7 +867,8 @@ function mergePlans(plans: Plan[], comparedIn: Map<string, number>): Plan {
       tracks.push({
         ...t,
         label: once(t.label, `t${tracks.length + 1}`),
-        positions: t.positions.map((p) => position.get(p)!),
+        score: score.get(t.score)!,
+        positions: ids(t.positions),
       });
   }
 
@@ -925,6 +876,7 @@ function mergePlans(plans: Plan[], comparedIn: Map<string, number>): Plan {
     ...plans[0]!,
     comparison: plans.map((p) => p.comparison).join("+"),
     positions,
+    runs,
     comparisons,
     scores,
     arms,
@@ -938,16 +890,13 @@ type Group = { group: string; prefix: string; id: string };
 
 class PlanBuilder {
   positions: PlanPosition[] = [];
+  runs: PlanRun[] = [];
   comparisons: PlanComparison[] = [];
   scores: PlanScore[] = [];
   private posIds = new Map<string, string>();
-  private cmpIds = new Map<string, string>();
   private labels = new Set<string>();
 
-  constructor(
-    private design: Design,
-    private names: Names,
-  ) {}
+  constructor(private names: Names) {}
 
   /** Plan positions keep sample labels: derived names can repeat across arms. */
   pos(p: Position): string {
@@ -967,116 +916,37 @@ class PlanBuilder {
     return id;
   }
 
-  kindOf(id: string) {
-    return this.comparisons.find((c) => c.id === id)?.kind;
-  }
-
-  /** `label` names positions by `name`; when it repeats an earlier label, sample labels are
-   *  used instead, so every comparison column stays distinguishable. */
-  private add(
-    g: Group,
-    kind: PlanComparison["kind"],
-    num: Position,
-    den: Position,
-    label: (name: (p: Position) => string, derived: boolean) => string,
-  ): string | undefined {
-    if (num.length === 0 || den.length === 0 || posKey(num) === posKey(den)) return undefined;
-    const n = this.pos(num);
-    const d = this.pos(den);
-    const k = `${n}/${d}`;
-    const existing = this.cmpIds.get(k);
-    if (existing) return existing;
-    const id = `c${this.comparisons.length + 1}`;
-    this.cmpIds.set(k, id);
-    let text = g.prefix + label((p) => this.names.pos(p), true);
-    if (this.labels.has(text)) text = label((p) => this.names.fallback(p), false);
-    if (this.labels.has(text)) text = `${text} (${id})`;
-    this.labels.add(text);
-    const key = `${posKey(num)}/${posKey(den)}`;
-    this.comparisons.push({
-      id,
-      key,
-      label: text,
-      group: g.group,
-      armId: g.id,
-      kind,
-      num: n,
-      den: d,
-    });
-    return id;
-  }
-
-  step(g: Group, num: Position, den: Position, reuseOnly = false) {
-    const k = `${this.posIds.get(posKey(num))}/${this.posIds.get(posKey(den))}`;
-    if (reuseOnly && this.cmpIds.has(k)) return this.cmpIds.get(k);
-    return this.add(g, "step", num, den, (name) => `${name(num)} vs ${name(den)}`);
-  }
-
-  check(g: Group, num: Position, den: Position) {
-    return this.add(g, "check", num, den, (name) => `${name(num)} vs ${name(den)} (check)`);
-  }
-
-  control(g: Group, num: Position, den: Position) {
-    return this.add(g, "control", num, den, (name) => `${name(num)} vs ${name(den)}`);
-  }
-
-  siblingsOf(t: TrajectoryTensor, i: number): Position[] {
-    const part = t.pieceOf[i];
-    if (!part) return [];
-    const p = this.design.tensors[part];
-    if (p?.type !== "partition") return [];
-    const own = posKey(t.positions[i]);
-    return p.positions.filter((x) => posKey(x) !== own);
-  }
-
-  /** The piece against the other pieces of the same separation, pooled. The pooled side is
-   *  named by its pieces. */
-  preference(g: Group, t: TrajectoryTensor, i: number) {
-    const sib = this.siblingsOf(t, i);
-    if (sib.length === 0) return undefined;
-    const pooled = sib.flat();
-    const part = t.pieceOf[i];
-    return this.add(g, "preference", t.positions[i], pooled, (name, derived) => {
-      const other = derived
-        ? sib.map((p) => this.names.piece(part, p) ?? name(p)).join(" + ")
-        : name(pooled);
-      return `${name(t.positions[i])} vs ${other} (fraction preference)`;
-    });
-  }
-
-  score(
-    label: string,
-    arm: string,
-    group: string,
-    armId: string,
-    target: string,
-    controls: string[],
-    steps: string[],
-    path: string[],
-    end: string,
-    endName: string,
-    threshold?: number,
-    controlThresholds?: Record<string, number>,
-    present: string[] = [],
-  ) {
-    const id = `s${this.scores.length + 1}`;
-    this.scores.push({
-      id,
-      label,
-      arm,
-      group,
-      armId,
-      target,
-      controls: [...new Set(controls)],
-      steps: [...new Set(steps)],
-      path,
-      end,
-      endName,
-      ...(threshold !== undefined && { threshold }),
-      ...(controlThresholds !== undefined &&
-        Object.keys(controlThresholds).length > 0 && { controlThresholds }),
-      ...(present.length > 0 && { present }),
-    });
-    return id;
+  /**
+   * One run, and a comparison of each later position against its first, which is what the
+   * results table exports per path. `target` is the last of them: the end point against its
+   * baseline. Labels name positions by `name`; one that repeats an earlier label uses sample
+   * labels instead, so every comparison column stays distinguishable.
+   */
+  run(g: Group, key: string, track: string[], positions: string[]) {
+    const id = `r${this.runs.length + 1}`;
+    this.runs.push({ id, key, track, positions });
+    const byId = new Map(this.positions.map((p) => [p.id, p]));
+    const den = byId.get(positions[0]!)!;
+    let target: string | undefined;
+    for (const pid of positions.slice(1)) {
+      const num = byId.get(pid)!;
+      const cid = `c${this.comparisons.length + 1}`;
+      let text = `${g.prefix}${num.name} vs ${den.name}`;
+      if (this.labels.has(text)) text = `${g.prefix}${num.label} vs ${den.label}`;
+      if (this.labels.has(text)) text = `${text} (${cid})`;
+      this.labels.add(text);
+      this.comparisons.push({
+        id: cid,
+        key: `${key} ${posKey(num.samples)}/${posKey(den.samples)}`,
+        label: text,
+        group: g.group,
+        armId: g.id,
+        run: id,
+        num: pid,
+        den: den.id,
+      });
+      target = cid;
+    }
+    return { id, target, positions };
   }
 }

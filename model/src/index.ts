@@ -541,7 +541,9 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
         designRef: data.designRef,
         controlThreshold: data.antigenControlConfig.controlThreshold,
         // only where some control is read by frequency, so other runs keep their exact args
-        ...(data.designPlan?.scores.some((s) => s.present) && {
+        ...(data.designPlan?.scores.some((s) =>
+          s.controls.some((c) => c.positions.length === 1),
+        ) && {
           controlFrequencyThreshold: data.antigenControlConfig.singleControlFrequencyThreshold,
         }),
       }),
@@ -1050,9 +1052,10 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
       { type: "link", href: "/stacked", label: "Frequency Bar Plot" },
     ];
 
-    // Design mode: a control scatter when some score has controls (control arms or sibling pieces)
+    // Design mode: a control scatter where some control is measured by Log2FC, as classic shows
+    // it only for a control with more than one condition
     if (ctx.data.designRef !== undefined) {
-      if (ctx.data.designPlan?.scores.some((s) => s.controls.length > 0))
+      if (ctx.data.designPlan?.scores.some((s) => s.controls.some((c) => c.positions.length > 1)))
         sections.push({ type: "link", href: "/scatter", label: "Control Scatter Plot" });
     } else if (ctx.data.antigenControlConfig.controlEnabled) {
       if (

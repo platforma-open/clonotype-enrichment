@@ -28,7 +28,7 @@ Test_condition_axis_declares_the_order := func() {
 		"the plots read their x order from here")
 }
 
-Test_control_scatter_paths_only_where_scores_have_controls := func() {
+Test_control_scatter_paths_only_where_a_control_is_measured := func() {
 	withControls := {
 		positions: plan.positions,
 		tracks: [
@@ -36,13 +36,13 @@ Test_control_scatter_paths_only_where_scores_have_controls := func() {
 			{label: "B", positions: ["p4", "p5", "p6"]}
 		],
 		scores: [
-			{path: ["p1", "p2", "p3"], controls: ["c9"]},
-			{path: ["p4", "p5", "p6"], controls: []}
+			{path: ["p1", "p2", "p3"], controls: [{positions: ["p4", "p5"]}]},
+			{path: ["p4", "p5", "p6"], controls: [{positions: ["p6"]}]}
 		]
 	}
-	test.isEqual(1, pfDesignPlots.controlTracks(withControls), "only A's score has controls")
+	test.isEqual(1, pfDesignPlots.controlTracks(withControls), "B's control is read by frequency")
 	axes := pfDesignPlots.controlColumns({axesSpec: [{}, {name: "element"}]}, withControls).axes
 	test.isEqual(2, len(axes), "no path axis for a single path")
-	withControls.scores[1].controls = ["c8"]
-	test.isEqual(2, pfDesignPlots.controlTracks(withControls), "both scores have controls")
+	withControls.scores[1].controls = [{positions: ["p1", "p6"]}]
+	test.isEqual(2, pfDesignPlots.controlTracks(withControls), "both scores have a measured control")
 }

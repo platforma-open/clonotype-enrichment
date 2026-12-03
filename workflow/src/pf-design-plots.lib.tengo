@@ -124,22 +124,18 @@ bubbleColumns := func(abundanceSpec, tracks) {
 
 // The paths the control scatter draws on: those holding the end point of a score with controls,
 // as design_plots.py places each score's rows.
+// How many paths the control scatter draws: one per score with a control measured by Log2FC.
 controlTracks := func(plan) {
-	on := {}
+	n := 0
 	for s in plan.scores {
-		if len(s.controls) == 0 || len(s.path) == 0 {
-			continue
-		}
-		end := s.path[len(s.path) - 1]
-		for t in plan.tracks {
-			for pid in t.positions {
-				if pid == end && is_undefined(on[t.label]) {
-					on[t.label] = true
-				}
+		for c in s.controls {
+			if len(c.positions) > 1 {
+				n += 1
+				break
 			}
 		}
 	}
-	return len(on)
+	return n
 }
 
 // Control scatter: every clone's target enrichment against its highest control, by score. The

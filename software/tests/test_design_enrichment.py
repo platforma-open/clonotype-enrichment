@@ -11,16 +11,19 @@ PLAN = {
         {"id": f"p{i}", "label": f"R{i}", "name": f"R{i}", "step": f"R{i}", "samples": [s]}
         for i, s in ((1, "A"), (2, "B"), (3, "C"))
     ],
+    "runs": [{"id": "r1", "track": ["p1", "p2", "p3"], "positions": ["p1", "p2", "p3"],
+              "comparisons": [{"id": "c1", "num": "p2", "den": "p1"},
+                              {"id": "c2", "num": "p3", "den": "p1"}]}],
     "comparisons": [
-        {"id": "c1", "num": "p2", "den": "p1", "label": "R2 vs R1", "group": "T", "kind": "step"},
-        {"id": "c2", "num": "p3", "den": "p1", "label": "R3 vs R1", "group": "T", "kind": "step"},
+        {"id": "c1", "run": "r1", "num": "p2", "den": "p1", "label": "R2 vs R1", "group": "T"},
+        {"id": "c2", "run": "r1", "num": "p3", "den": "p1", "label": "R3 vs R1", "group": "T"},
     ],
     "scores": [
-        {"id": "s1", "label": "Overall Log2FC, T", "arm": "a1", "group": "T", "target": "c2",
-         "controls": [], "steps": ["c1", "c2"], "path": ["p1", "p2", "p3"], "end": "C", "endName": "T R3"}
+        {"id": "s1", "label": "Overall Log2FC, T", "arm": "a1", "group": "T", "run": "r1",
+         "target": "c2", "controls": [], "path": ["p1", "p2", "p3"], "end": "C", "endName": "T R3"}
     ],
     "arms": [{"split": "a1", "name": "T", "role": "target", "score": "s1"}],
-    "tracks": [{"label": "T", "group": "T", "positions": ["p1", "p2", "p3"]}],
+    "tracks": [{"label": "T", "group": "T", "score": "s1", "positions": ["p1", "p2", "p3"]}],
 }
 
 
@@ -35,8 +38,7 @@ def run(tmp_path, counts):
          "--plot_data", "plot_data.csv", "--stats", "stats.json", "--enrichment_threshold", "2",
          "--control_threshold", "1", "--min_abundance", "100"],
         ["design_plots.py", "--plot_data", "plot_data.csv", "--plan", "plan.json",
-         "--plot_freq", "freq.csv", "--plot_bubble", "bubble.csv", "--plot_control", "control.csv",
-         "--enrichment_threshold", "2", "--control_threshold", "1"],
+         "--plot_freq", "freq.csv", "--plot_bubble", "bubble.csv", "--plot_control", "control.csv"],
     ):
         subprocess.run([sys.executable, os.path.join(SRC, cmd[0]), *cmd[1:]], cwd=tmp_path, check=True)
     return (tmp_path / "ftm.txt").read_text()
@@ -56,9 +58,10 @@ def test_a_control_with_no_baseline_counts_by_frequency(tmp_path):
     """One target step and a control sequenced once, ticked as a frequency control."""
     plan = {
         "positions": [{"id": f"p{i}", "samples": [s]} for i, s in ((1, "A"), (2, "B"), (3, "CTL"))],
-        "comparisons": [{"id": "c1", "num": "p2", "den": "p1"}],
-        "scores": [{"id": "s1", "target": "c1", "controls": [], "present": ["p3"],
-                    "steps": ["c1"], "path": ["p1", "p2"]}],
+        "runs": [{"id": "r1", "track": ["p1", "p2"], "positions": ["p1", "p2"],
+                  "comparisons": [{"id": "c1", "num": "p2", "den": "p1"}]}],
+        "scores": [{"id": "s1", "run": "r1", "target": "c1",
+                    "controls": [{"track": ["p3"], "positions": ["p3"]}]}],
     }
     (tmp_path / "plan.json").write_text(json.dumps(plan))
     counts = {
@@ -76,6 +79,6 @@ def test_a_control_with_no_baseline_counts_by_frequency(tmp_path):
     )
     lines = (tmp_path / "out.csv").read_text().splitlines()
     header = lines[0].split(",")
-    assert "s1_present" not in header
+    assert not any(h.startswith("_") for h in header)
     spec = {r.split(",")[0]: r.split(",")[header.index("s1_spec")] for r in lines[1:]}
     assert spec == {"rises": "Antigen-Specific", "sticky": "Non-Specific", "flat": "Negative-Control"}

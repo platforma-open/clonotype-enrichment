@@ -1,6 +1,6 @@
 // Import parameters for the design enrichment results (draft).
-// Per end point: its score, its Max Log2FC and its Enrichment Quality. Per pairwise comparison one
-// Log2FC column, kept in the column picker rather than the table, since there are many of them. As
+// Per end point: its score, its Max Log2FC and its Enrichment Quality, and one Log2FC column per step
+// of its path, computed in its own run and kept in the column picker rather than the table. As
 // in classic mode the table shows the summary and hides the detail. All follow plan order, so an
 // arm's columns sit together.
 ll := import("@platforma-sdk/workflow-tengo:ll")
@@ -15,7 +15,7 @@ getColumns := func(abundanceSpec, plan, blockId, enrichmentThreshold) {
 
 	columns := []
 	// One result column. `domainId` says what the column is about, not where it sits in the plan:
-	// a comparison's two sample sets, an end point's own key. Marking an arm as a control drops its
+	// a comparison's run and two sample sets, an end point's own key. Marking an arm as a control drops its
 	// score, which used to shift every later `s2` down a place and silently re-point a block that
 	// had remembered one of ours. An end point's score, its Max Log2FC and its Enrichment Quality
 	// share one domain and are told apart by the type.
@@ -73,7 +73,7 @@ getColumns := func(abundanceSpec, plan, blockId, enrichmentThreshold) {
 				"pl7.app/table/visibility": "optional",
 				"pl7.app/format": ".2f"
 			})
-		if len(s.controls) > 0 || s.present != undefined {
+		if len(s.controls) > 0 {
 			add(s.id + "_spec", col, "String", "designSpecificity",
 				"Binding Specificity, " + group, group, 93200 - i, {
 					"pl7.app/table/visibility": "default",

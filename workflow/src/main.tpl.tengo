@@ -160,25 +160,33 @@ planStructure := func(plan) {
 	for p in plan.positions {
 		positions = append(positions, { id: p.id, samples: p.samples })
 	}
-	comparisons := []
-	for c in plan.comparisons {
-		comparisons = append(comparisons, { id: c.id, num: c.num, den: c.den })
+	runs := []
+	for r in plan.runs {
+		comparisons := []
+		for c in plan.comparisons {
+			if c.run == r.id {
+				comparisons = append(comparisons, { id: c.id, num: c.num, den: c.den })
+			}
+		}
+		runs = append(runs, { id: r.id, track: r.track, positions: r.positions, comparisons: comparisons })
 	}
 	scores := []
 	for s in plan.scores {
-		kept := { id: s.id, target: s.target, controls: s.controls, steps: s.steps, path: s.path }
+		controls := []
+		for c in s.controls {
+			kept := { track: c.track, positions: c.positions }
+			if c.threshold != undefined {
+				kept["threshold"] = c.threshold
+			}
+			controls = append(controls, kept)
+		}
+		kept := { id: s.id, run: s.run, target: s.target, controls: controls }
 		if s.threshold != undefined {
 			kept["threshold"] = s.threshold
 		}
-		if s.controlThresholds != undefined {
-			kept["controlThresholds"] = s.controlThresholds
-		}
-		if s.present != undefined {
-			kept["present"] = s.present
-		}
 		scores = append(scores, kept)
 	}
-	return { positions: positions, comparisons: comparisons, scores: scores }
+	return { positions: positions, runs: runs, scores: scores }
 }
 
 // ---- Experiment design (draft) ----
@@ -200,7 +208,8 @@ designBody := func(args) {
 			current[k] = v
 		}
 	}
-	if is_undefined(plan.designTensors) || canonical.encode(current) != canonical.encode(plan.designTensors) {
+	// a plan made before runs is read by rules this block no longer has
+	if is_undefined(plan.designTensors) || is_undefined(plan.runs) || canonical.encode(current) != canonical.encode(plan.designTensors) {
 		ll.panic("The design \"%s\" changed after its plan was made. Open the block and update the plan.", plan.designName)
 	}
 
@@ -280,8 +289,6 @@ designBody := func(args) {
 		arg("--plot_freq").arg("plot_freq.csv").
 		arg("--plot_bubble").arg("plot_bubble.csv").
 		arg("--plot_control").arg("plot_control.csv").
-		arg("--enrichment_threshold").arg(string(args.enrichmentThreshold)).
-		arg("--control_threshold").arg(string(args.controlThreshold)).
 		saveFile("plot_freq.csv").
 		saveFile("plot_bubble.csv").
 		saveFile("plot_control.csv").
@@ -327,12 +334,10 @@ designBody := func(args) {
 		linePf: freqPf,
 		stackedPf: freqPf
 	}
-	// The control scatter only when some score has controls
-	for s in plan.scores {
-		if len(s.controls) > 0 {
-			outputs.controlScatterPf = importPlot("plot_control.csv", pfDesignPlots.controlColumns(abundanceSpec, plan))
-			break
-		}
+	// The control scatter only where some control is measured by Log2FC, as classic shows it only
+	// for a control with more than one condition
+	if pfDesignPlots.controlTracks(plan) > 0 {
+		outputs.controlScatterPf = importPlot("plot_control.csv", pfDesignPlots.controlColumns(abundanceSpec, plan))
 	}
 
 	return {

@@ -100,14 +100,15 @@ const armsWithAHistory = readDesign(
   "Campaign",
 )!;
 
-/** Each score's label with the labels of the comparisons it takes as controls. */
+/** Each score's label with the positions of each of its controls, by sample label. */
 function controlsOf(ticks: string[]) {
   const plan = buildPlan(armsWithAHistory, { controlEnds: ticks, targetPieces: {} }, label).plan!;
-  const name = (id: string) => plan.comparisons.find((c) => c.id === id)!.label;
-  return Object.fromEntries(plan.scores.map((s) => [s.label, s.controls.map(name)]));
+  const name = (id: string) => plan.positions.find((p) => p.id === id)!.label;
+  return Object.fromEntries(
+    plan.scores.map((s) => [s.label, s.controls.map((c) => c.positions.map(name).join(" "))]),
+  );
 }
 const tick = (tensor: string, end: string) => controlKey(tensor, posKey([end]));
-const bRounds = [1, 2, 3, 4].map((r) => `conc_nM 250: round ${r} vs round 0`);
 
 describe("arms", () => {
   test("two unlabeled trajectories share a display group but not an arm", () => {
@@ -191,37 +192,56 @@ describe("controls", () => {
       "Overall Log2FC, conc_nM 5 · generous (from round 0)": [],
       "Overall Log2FC, conc_nM 250 (from round 0)": [],
       "Overall Log2FC, conc_nM 1 (from round 0)": [],
-      "Overall Log2FC, generous (from round 4)": ["edge: round 5 vs round 4"],
+      "Overall Log2FC, generous (from round 4)": ["A_R4 A_edge"],
     });
   });
 
-  test("an end point ticked beside a target of its arm counts against no other arm", () => {
+  test("a ticked end point is a control of every target, without the rounds it shares", () => {
+    // as classic's negative antigens: every one counts against every target. A control never
+    // shares samples with the target there, so here the shared rounds are left out.
+    const aEdge = "LIB A_R1 A_R2 A_R3 A_R4 A_edge";
     expect(controlsOf([tick("panel:LIB", "A_edge")])).toEqual({
-      "Overall Log2FC, conc_nM 5 · generous (from round 0)": [],
-      "Overall Log2FC, conc_nM 250 (from round 0)": [],
-      "Overall Log2FC, conc_nM 1 (from round 0)": [],
+      "Overall Log2FC, conc_nM 5 · generous (from round 0)": ["LIB A_edge"],
+      "Overall Log2FC, conc_nM 250 (from round 0)": [aEdge],
+      "Overall Log2FC, conc_nM 1 (from round 0)": [aEdge],
       "Overall Log2FC, edge (from round 4)": [],
       "Overall Log2FC, generous (from round 4)": [],
     });
   });
 
   test("an arm with every end point ticked counts against the other arms", () => {
+    const b = ["LIB B_R1 B_R2 B_R3 B_R4"];
     expect(controlsOf([tick("panel:LIB", "B_R4")])).toEqual({
-      "Overall Log2FC, conc_nM 5 · edge (from round 0)": bRounds,
-      "Overall Log2FC, conc_nM 5 · generous (from round 0)": bRounds,
-      "Overall Log2FC, conc_nM 1 (from round 0)": bRounds,
+      "Overall Log2FC, conc_nM 5 · edge (from round 0)": b,
+      "Overall Log2FC, conc_nM 5 · generous (from round 0)": b,
+      "Overall Log2FC, conc_nM 1 (from round 0)": b,
       "Overall Log2FC, edge (from round 4)": [],
       "Overall Log2FC, generous (from round 4)": [],
     });
   });
 
   test("a tick stored without its comparison holds in every comparison of the end point", () => {
+    const aEdge = "LIB A_R1 A_R2 A_R3 A_R4 A_edge";
     expect(controlsOf([posKey(["A_edge"])])).toEqual({
-      "Overall Log2FC, conc_nM 5 · generous (from round 0)": [],
-      "Overall Log2FC, conc_nM 250 (from round 0)": [],
-      "Overall Log2FC, conc_nM 1 (from round 0)": [],
-      "Overall Log2FC, generous (from round 4)": ["edge: round 5 vs round 4"],
+      "Overall Log2FC, conc_nM 5 · generous (from round 0)": ["LIB A_edge"],
+      "Overall Log2FC, conc_nM 250 (from round 0)": [aEdge],
+      "Overall Log2FC, conc_nM 1 (from round 0)": [aEdge],
+      "Overall Log2FC, generous (from round 4)": ["A_R4 A_edge"],
     });
+  });
+
+  test("a control is computed over its own arm's samples and the anchor", () => {
+    const plan = buildPlan(
+      armsWithAHistory,
+      { controlEnds: [tick("panel:LIB", "B_R4")], targetPieces: {} },
+      label,
+    ).plan!;
+    const name = (id: string) => plan.positions.find((p) => p.id === id)!.label;
+    const s = plan.scores.find((s) => s.controls.length > 0)!;
+    expect(s.controls[0]!.track.map(name)).toEqual(["LIB", "B_R1", "B_R2", "B_R3", "B_R4"]);
+    // and a target over its whole arm, the line it did not take included
+    const run = plan.runs.find((r) => r.id === s.run)!;
+    expect(run.track.map(name)).toEqual(["LIB", "A_R1", "A_R2", "A_R3", "A_R4", "A_edge", "A_gen"]);
   });
 
   test("a control arm has no path in the frequency plots", () => {
@@ -234,7 +254,7 @@ describe("controls", () => {
     expect(tracksOf([tick("panel:LIB", "B_R4")])).toEqual(all.filter((g) => g !== "conc_nM 250"));
   });
 
-  test("a control's own cutoff follows its comparison when the plans are merged", () => {
+  test("a control carries its own cutoff", () => {
     const plan = buildPlan(
       armsWithAHistory,
       {
@@ -245,7 +265,7 @@ describe("controls", () => {
       label,
     ).plan!;
     const s = plan.scores.find((s) => s.controls.length > 0)!;
-    expect(s.controlThresholds).toEqual({ [s.controls[0]!]: 5 });
+    expect(s.controls.map((c) => c.threshold)).toEqual([5]);
   });
 
   test("an end point scored in two comparisons gets a column of its own in each", () => {
@@ -312,16 +332,14 @@ describe("a control with no baseline", () => {
     const plan = planOf([]);
     const ctl = plan.ends.find((e) => e.end === posKey(["CTL"]))!;
     expect(ctl).toMatchObject({ role: "target", presence: true });
-    expect(plan.scores.every((s) => s.present === undefined)).toBe(true);
+    expect(plan.scores.every((s) => s.controls.length === 0)).toBe(true);
   });
 
   test("ticked, it counts against every target by frequency", () => {
     const plan = planOf([controlKey("panel:LIB", posKey(["CTL"]))]);
     const ctl = plan.positions.find((p) => p.label === "CTL")!.id;
-    expect(plan.scores.map((s) => [s.controls, s.present])).toEqual([
-      [[], [ctl]],
-      [[], [ctl]],
-    ]);
+    // one position: read by frequency, as classic reads a control with one condition
+    expect(plan.scores.map((s) => s.controls.map((c) => c.positions))).toEqual([[[ctl]], [[ctl]]]);
     expect(plan.arms.find((a) => a.split === "ctl")!.role).toBe("control");
   });
 });
