@@ -718,9 +718,11 @@ watchEffect(() => {
   if (pruned.length !== current.length) app.model.data.conditionOrder = pruned;
 });
 
-// Drop stale "present in rounds" selections when the condition order changes.
+// Drop stale "present in rounds" selections when the condition order changes. Design mode picks
+// position ids, which the condition order never holds.
 const conditionOrderKey = computed(() => app.model.data.conditionOrder.join(","));
 watch(conditionOrderKey, () => {
+  if (designMode.value) return;
   const validSet = new Set(app.model.data.conditionOrder);
   const current = app.model.data.FilteringConfig.presentInRounds.rounds;
   const filtered = current.filter((v) => validSet.has(v));
