@@ -378,8 +378,6 @@ const dataModel = new DataModelBuilder({ kind })
   // template, so every field the contract carries keeps its own default.
   .init(({ params }) => ({
     ...params,
-    // A plan this model exported (templateParams); the kind holds it opaque.
-    designPlan: params?.designPlan as Plan | undefined,
     customBlockLabel: params?.customBlockLabel ?? "",
     subtitleLabel: "",
     conditionOrder: params?.conditionOrder ?? [],
@@ -539,6 +537,8 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
       ...(data.designRef !== undefined && {
         design:
           data.designPlan?.designId === designIdOf(data.designRef) ? data.designPlan : undefined,
+        // the workflow reads the design again and fails the run when it no longer matches the plan
+        designRef: data.designRef,
         controlThreshold: data.antigenControlConfig.controlThreshold,
         // only where some control is read by frequency, so other runs keep their exact args
         ...(data.designPlan?.scores.some((s) => s.present) && {
@@ -618,7 +618,7 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     pseudoCount: data.pseudoCount,
     additionalEnrichmentExports: data.additionalEnrichmentExports,
 
-    // The design, its choices and the plan, which the args read (see the kind's BlockParams).
+    // The design and its choices; the plan stays behind (see the kind's BlockParams).
     inputMode: data.inputMode,
     designRef: data.designRef,
     designControlMode: data.designControlMode,
@@ -626,7 +626,6 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     designTargetPieces: data.designTargetPieces,
     designThresholdMode: data.designThresholdMode,
     designThresholds: data.designThresholds,
-    designPlan: data.designPlan,
 
     customBlockLabel: data.customBlockLabel,
   }))

@@ -33,6 +33,9 @@ import {
 
 export type { ExperimentDesignData };
 
+/** What a design says about samples; its labels only name them. */
+export type DesignTensors = Omit<ExperimentDesignData, "schemaVersion" | "labels">;
+
 export type Position = DesignPosition;
 
 /** A tensor as this block works with it: structure, plus the label looked up for it. */
@@ -352,6 +355,9 @@ export type Plan = {
   /** The design the plan was built from, see {@link designIdOf}. */
   designId: GlobalPObjectId;
   designName: string;
+  /** The design's tensors as the plan read them, labels excluded. The run fails when the design
+   *  no longer holds these, so a plan is never computed over a sample layout it was not built for. */
+  designTensors: DesignTensors;
   comparison: string;
   positions: PlanPosition[];
   comparisons: PlanComparison[];
@@ -760,11 +766,13 @@ function planTensor(
     }
   }
 
+  const { schemaVersion: _version, labels: _labels, ...designTensors } = design.data;
   return {
     questions,
     plan: {
       designId: design.designId,
       designName: design.name,
+      designTensors,
       comparison: tensorId,
       positions: b.positions,
       comparisons: b.comparisons,

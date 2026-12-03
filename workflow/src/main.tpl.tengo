@@ -11,6 +11,7 @@ json := import("json")
 ll := import("@platforma-sdk/workflow-tengo:ll")
 smart := import("@platforma-sdk/workflow-tengo:smart")
 strings := import("@platforma-sdk/workflow-tengo:strings")
+canonical := import("@platforma-sdk/workflow-tengo:canonical")
 text := import("text")
 
 buildMainExportTpl := assets.importTemplate(":build-main-export")
@@ -190,6 +191,19 @@ designBody := func(args) {
 	plan := args.design
 	abundanceSpec := columns.getSpec(args.abundanceRef)
 
+	// The plan is built in the window, from the design as it stood then. A design edited since
+	// would be computed on the old sample layout, so the run stops and asks for a new plan. The
+	// prepared design's data arrives already decoded.
+	current := {}
+	for k, v in args.designObject.data {
+		if k != "schemaVersion" && k != "labels" {
+			current[k] = v
+		}
+	}
+	if is_undefined(plan.designTensors) || canonical.encode(current) != canonical.encode(plan.designTensors) {
+		ll.panic("The design \"%s\" changed after its plan was made. Open the block and update the plan.", plan.designName)
+	}
+
 	// Optional subset, as in classic mode: only its elements enter the analysis, the trace roots
 	// in it and the exports say so. Without one, the plain builder (unfiltered runs unchanged).
 	traceSpec := abundanceSpec
@@ -343,7 +357,9 @@ wf.prepare(func(args){
 			}
 		}
 		return {
-			columns: designBundle.build()
+			columns: designBundle.build(),
+			// read again here, so a run fails rather than compute a plan the design has moved past
+			designObject: wf.resolve(args.designRef, { errIfMissing: true })
 		}
 	}
 

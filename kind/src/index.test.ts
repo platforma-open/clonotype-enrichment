@@ -89,7 +89,6 @@ describe("the experiment design", () => {
     designTargetPieces: { "partition:P": '["S3"]' },
     designThresholdMode: "endpoint",
     designThresholds: { '["S2"]': 4 },
-    designPlan: { designName: "Design 1" },
   };
 
   test("travels whole", () => {

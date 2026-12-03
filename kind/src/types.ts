@@ -97,10 +97,9 @@ export type BlockParams = {
   pseudoCount?: number;
   additionalEnrichmentExports?: string[];
 
-  // Experiment design: the design picked over the input, the choices made on it, and the plan the
-  // model builds from them. `designRef` is a PlRef and the plan names the design by its result-pool
-  // id, so applying a template repoints both. The plan travels for the reason
-  // `clonotypeAbundanceRef` does: the args read it, and only the window writes it.
+  // Experiment design: the design picked over the input and the choices made on it. The plan built
+  // from them stays behind: Samples & Data templates carry no designs yet, so the new project's
+  // design is not the one a plan was built from. The window builds the plan again.
   inputMode?: "dataset" | "design";
   designRef?: PlRef;
   designControlMode?: "none" | "pooled";
@@ -108,8 +107,6 @@ export type BlockParams = {
   designTargetPieces?: Record<string, string>;
   designThresholdMode?: "global" | "endpoint";
   designThresholds?: Record<string, number>;
-  /** The model's `Plan`, opaque here: the kind cannot depend on the model that defines it. */
-  designPlan?: Record<string, unknown>;
 
   // Display naming.
   customBlockLabel?: string;

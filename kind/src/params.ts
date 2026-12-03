@@ -161,10 +161,6 @@ const CONTRACT = {
   designTargetPieces: check(recordOf(isString), "an object of strings"),
   designThresholdMode: check(oneOf("global", "endpoint"), '"global" or "endpoint"'),
   designThresholds: check(recordOf(isNumber), "an object of numbers"),
-  designPlan: check(
-    (v): v is Record<string, unknown> => isPlainObject(v),
-    "the design plan object",
-  ),
 
   customBlockLabel: check(isString, "a string"),
 } satisfies { [K in keyof BlockParams]-?: Check<NonNullable<BlockParams[K]>> };

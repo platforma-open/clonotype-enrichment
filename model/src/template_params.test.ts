@@ -96,31 +96,6 @@ describe("a template written while the contract carried the negative-control fla
 
 describe("a template of a block run with an experiment design", () => {
   const design = (blockId: string) => ({ __isRef: true, blockId, name: "design.D1" });
-  const plan = (blockId: string) => ({
-    designId: createGlobalPObjectId(blockId, "design.D1"),
-    designName: "Design 1",
-    comparison: "trajectory:T",
-    positions: [
-      { id: "p1", label: "S1", name: "R1", step: "R1", samples: ["S1"] },
-      { id: "p2", label: "S2", name: "R2", step: "R2", samples: ["S2"] },
-    ],
-    comparisons: [
-      {
-        id: "c1",
-        key: '["S2"]/["S1"]',
-        label: "R2 vs R1",
-        group: "path",
-        armId: "trajectory:T#path",
-        kind: "step",
-        num: "p2",
-        den: "p1",
-      },
-    ],
-    scores: [],
-    arms: [],
-    ends: [],
-    tracks: [],
-  });
   const withDesign = {
     abundanceRef: clonotypeAbundance,
     inputMode: "design",
@@ -130,16 +105,18 @@ describe("a template of a block run with an experiment design", () => {
     designTargetPieces: {},
     designThresholdMode: "endpoint",
     designThresholds: { '["S2"]': 4 },
-    designPlan: plan("samples"),
   };
   const ids = { ...blockIds, samples: "block-3" };
 
-  test("creates a block that runs on the design, pointed at the applying project's block", () => {
+  test("creates a block on the applying project's design, with no plan until one is built", () => {
     const data = initFromParams(withDesign, ids);
     expect(data.designRef).toEqual(design("block-3"));
-    // repointed with the design, so the args still find the plan current
-    expect(data.designPlan).toEqual(plan("block-3"));
-    expect(readObject(deriveArgs(data))).toMatchObject({ value: { design: plan("block-3") } });
+    expect(data).not.toHaveProperty("designPlan");
+  });
+
+  test("leaves the plan behind: the new project's design is not the one it was built from", () => {
+    const data = { ...initFromParams(withDesign, {}), designPlan: { designName: "Design 1" } };
+    expect(deriveParams(data)).not.toHaveProperty("designPlan");
   });
 
   test("exports again what it was created from", () => {
