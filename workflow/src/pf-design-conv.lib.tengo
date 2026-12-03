@@ -10,8 +10,7 @@ getColumns := func(abundanceSpec, plan, blockId, enrichmentThreshold) {
 	baseDomain := {
 		"pl7.app/blockId": blockId,
 		// the design's pool address; pl7.app/design/designId is its publisher's own id, not this
-		"pl7.app/enrichment/design": plan.designId,
-		"pl7.app/design/comparison": plan.comparison
+		"pl7.app/enrichment/design": plan.designId
 	}
 
 	columns := []
