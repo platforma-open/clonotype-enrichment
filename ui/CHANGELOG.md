@@ -1,5 +1,11 @@
 # @platforma-open/milaboratories.clonotype-enrichment.ui
 
+## 5.0.6
+
+### Patch Changes
+
+- @platforma-open/milaboratories.clonotype-enrichment.model@5.0.6
+
 ## 5.0.5
 
 ### Patch Changes

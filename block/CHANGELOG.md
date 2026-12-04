@@ -1,5 +1,11 @@
 # @platforma-open/milaboratories.clonotype-enrichment
 
+## 5.0.6
+
+### Patch Changes
+
+- 3f62d82: Update workflow SDK
+
 ## 5.0.5
 
 ### Patch Changes
