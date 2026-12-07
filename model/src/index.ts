@@ -64,6 +64,12 @@ import type {
   FilteringConfigV1,
 } from "./stored_data";
 import type { ParentInput, ParentNormalization, ParentRunSummary } from "./parentNormalization";
+import {
+  applyParams,
+  defaultSettings,
+  deriveTemplateParams,
+  withoutNegativeControlFlags,
+} from "./params";
 export type * from "@milaboratories/helpers";
 export * from "./design";
 export { fromDatasetSelection, toDatasetSelection } from "./abundance";
@@ -256,20 +262,6 @@ const FILTERING_LABELS: Record<FilteringConfig["baseFilter"], string> = {
   "single-sample": "Multiple conditions",
 };
 
-/**
- * The antigen and control setup without the negative-control flags data stored before `v5`
- * carries. Args and template params go through it too, so data not yet migrated sends neither
- * flag to the workflow nor into a template.
- */
-function withoutNegativeControlFlags(config: AntigenControlConfig): AntigenControlConfig {
-  const {
-    hasSingleConditionNegativeControl: _single,
-    hasMultiConditionNegativeControl: _multi,
-    ...rest
-  } = config as AntigenControlConfigV4;
-  return rest;
-}
-
 function withFreeFacetAxes(state: GraphMakerState): GraphMakerState {
   const axes = state.axesSettings;
   return { ...state, axesSettings: { ...axes, other: { ...axes?.other, facetSharedBy: "none" } } };
@@ -374,46 +366,11 @@ const dataModel = new DataModelBuilder({ kind })
   // is unique only inside its block, and the plan was filed under it, so a plan cannot be shown to
   // be the held design's and is dropped; "Update plan" builds it again.
   .migrate<BlockData>("v7", ({ designId: _, designPlan: _plan, ...rest }) => rest)
-  // `params` is absent when a block is created by hand rather than from a
-  // template, so every field the contract carries keeps its own default.
-  .init(({ params }) => ({
-    ...params,
-    customBlockLabel: params?.customBlockLabel ?? "",
+  // The defaults only: the block declares `applyParams`, so data from params is
+  // `applyParams(defaults, params)`.
+  .init(() => ({
+    ...defaultSettings(),
     subtitleLabel: "",
-    conditionOrder: params?.conditionOrder ?? [],
-    downsampling: params?.downsampling ?? {
-      type: "none",
-      valueChooser: "auto",
-    },
-    clonotypeDefinition: params?.clonotypeDefinition ?? [],
-    FilteringConfig: params?.FilteringConfig ?? {
-      baseFilter: "single-sample",
-      minAbundance: {
-        enabled: false,
-        threshold: 100,
-        metric: "count",
-      },
-      presentInRounds: {
-        enabled: false,
-        rounds: [],
-        logic: "OR",
-      },
-      excludeSequencedLibrary: true,
-    },
-    additionalEnrichmentExports: params?.additionalEnrichmentExports ?? [],
-    antigenControlConfig: params?.antigenControlConfig ?? {
-      antigenEnabled: false,
-      controlEnabled: false,
-      negativeAntigens: [],
-      controlThreshold: 1.0,
-      // singleControlFoldChangeThreshold: 10.0,
-      singleControlFrequencyThreshold: 0.01,
-      controlConditionsOrder: [],
-      sequencedLibraryEnabled: false,
-      sequencedLibraryAntigen: undefined,
-    },
-    enrichmentThreshold: params?.enrichmentThreshold ?? 2.0,
-    pseudoCount: params?.pseudoCount ?? 1,
     tableState: createPlDataTableStateV2(),
     bubbleState: {
       title: "Enrichment",
@@ -598,39 +555,8 @@ export const platforma = BlockModelV3.create({ dataModel, kind })
     return issues;
   })
 
-  // Inverse of `init` — the same fields, projected back out for template export.
-  // Table state, the five graph states and the dismissed-alert key are view
-  // state and never cross the boundary. `clonotypeAbundanceRef` crosses although the
-  // user never picks it — the UI derives it from the `discoveredClonotypeAbundance`
-  // output — because it feeds the args: a block created without it runs without it,
-  // and the UI writing it on the first open changes the args of a block that has
-  // already run, making it and every block below it stale.
-  .templateParams((data) => ({
-    abundanceRef: data.abundanceRef,
-    filterRef: data.filterRef,
-    clonotypeAbundanceRef: data.clonotypeAbundanceRef,
-
-    conditionColumnRef: data.conditionColumnRef,
-    conditionOrder: data.conditionOrder,
-    clonotypeDefinition: data.clonotypeDefinition,
-    downsampling: data.downsampling,
-    FilteringConfig: data.FilteringConfig,
-    antigenControlConfig: withoutNegativeControlFlags(data.antigenControlConfig),
-    enrichmentThreshold: data.enrichmentThreshold,
-    pseudoCount: data.pseudoCount,
-    additionalEnrichmentExports: data.additionalEnrichmentExports,
-
-    // The design and its choices; the plan stays behind (see the kind's BlockParams).
-    inputMode: data.inputMode,
-    designRef: data.designRef,
-    designControlMode: data.designControlMode,
-    designControlEnds: data.designControlEnds,
-    designTargetPieces: data.designTargetPieces,
-    designThresholdMode: data.designThresholdMode,
-    designThresholds: data.designThresholds,
-
-    customBlockLabel: data.customBlockLabel,
-  }))
+  .templateParams(deriveTemplateParams)
+  .applyParams(applyParams)
   // Primary raw abundances, each with its subset columns (e.g. Repertoire Labeling labels) as filters.
   .output("abundanceOptions", (ctx): DatasetOption[] => abundanceDatasets(ctx))
   // Every design paired with an input it runs over, as one list: the input is one choice rather
