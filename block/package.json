@@ -50,7 +50,7 @@
       "support": "mailto:support@milaboratories.com",
       "description": "Identifies and ranks sequences (clonotypes or peptides) enriched through selection rounds, showing how their frequencies change across conditions.",
       "longDescription": "file:../docs/description.md",
-      "changelog": "file:../CHANGELOG.md",
+      "changelog": "file:CHANGELOG.md",
       "tags": [
         "AIRR",
         "downstream",
