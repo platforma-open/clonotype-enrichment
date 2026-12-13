@@ -14,6 +14,7 @@ pfEnrichmentConvExport := import(":pf-enrichment-conv-export")
 parentColumnsTpl := assets.importTemplate(":parent-columns")
 enrichmentColumnTpl := assets.importTemplate(":enrichment-column")
 parentEnrichmentSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:parent-enrichment")
+formula := exec.formula
 
 csvTable := func(fill) {
 	builder := pframes.csvFileBuilder()
@@ -41,9 +42,9 @@ parentTables := func(axisSpec, mutationCount, parentLink, parentAxisSpec) {
 runParentEnrichment := func(conditions, enrichmentRun, opts) {
 	builder := exec.builder().
 		software(parentEnrichmentSw).
-		mem("16GiB").
-		cpu(1).
-		addFile("enrichment.csv", enrichmentRun.getFile("enrichment_results.csv")).
+		// 2x measured need, from the size of the enrichment table
+		resources({ onCPU: { cpu: 1, ram: formula.size("input").times(21).plus(formula.mib(512)).atLeast(formula.gib(4)).staticFallback("16GiB") } }).
+		addFile("enrichment.csv", enrichmentRun.getFile("enrichment_results.csv"), { tag: "input" }).
 		addFile("counts.csv", enrichmentRun.getFile("counts.csv")).
 		addFile("reference.csv", enrichmentRun.getFile("reference.csv")).
 		arg("--conditions").arg(string(json.encode(conditions))).
@@ -198,7 +199,7 @@ build := func(ctx) {
 				pfEnrichmentConv.getColumns(proteinSpec, ctx.conditionOrder,
 					ctx.antigenControlConfig.controlEnabled, ctx.addPresentInNegControl,
 					ctx.addMaxNegControlEnrichment, ctx.antigenControlConfig.sequencedLibraryEnabled),
-				{ cpu: 1, mem: "32GiB" })
+				{ cpu: 1 })
 			for comparison in exportComparisons {
 				col := ctx.comparisonExport(proteinSpec, proteinEnrichCsv, proteinEnrichmentPf, comparison, "AA Variants")
 				proteinExports.add("Protein Enrichment - " + comparison, col.spec, col.data)

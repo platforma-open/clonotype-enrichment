@@ -19,6 +19,12 @@ enrichmentColumnTpl := assets.importTemplate(":enrichment-column")
 downsamplingSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:downsampling")
 clonotypeMaxFreqSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:clonotype-max-frequency")
 
+// RAM from the size of the CSV a script reads (file tag "input"): 2x measured need
+formula := exec.formula
+ramFromInput := func(slope, interceptMiB, fallback) {
+	return formula.size("input").times(slope).plus(formula.mib(interceptMiB)).atLeast(formula.gib(4)).staticFallback(fallback)
+}
+
 parentInputs := import(":parent-inputs")
 parentEnrichment := import(":parent-enrichment")
 traceLabel := import(":trace-label")
@@ -147,7 +153,6 @@ buildClonotypeDefinitionFile := func(columns, args, abundanceSpec) {
 		table.add(columns.getColumn(columnRef), {header: "clonotypeDefinition_" + i})
 	}
 	table.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
-	table.mem("16GiB")
 	table.cpu(1)
 	return table.build()
 }
@@ -238,18 +243,16 @@ designBody := func(args) {
 
 	runDownsampling := exec.builder().
 		software(downsamplingSw).
-		mem("32GiB").
-		cpu(8).
+		resources({ onCPU: { cpu: 8, ram: ramFromInput(5.5, 2048, "32GiB") } }).
 		writeFile("downsampling.json", json.encode(args.downsampling)).
-		addFile("input.csv", cloneTable).
+		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
 		run()
 
 	cmd := exec.builder().
 		software(designEnrichmentSw).
-		mem("16GiB").
-		cpu(2).
-		addFile("input.csv", runDownsampling.getFile("result.csv")).
+		resources({ onCPU: { cpu: 2, ram: ramFromInput(6.5, 512, "16GiB") } }).
+		addFile("input.csv", runDownsampling.getFile("result.csv"), { tag: "input" }).
 		writeFile("plan.json", json.encode(planStructure(plan))).
 		arg("--input").arg("input.csv").
 		arg("--plan").arg("plan.json").
@@ -298,7 +301,7 @@ designBody := func(args) {
 
 	importParams := pfDesignConv.getColumns(abundanceSpec, plan, blockId, args.enrichmentThreshold)
 	designPf := xsv.importFile(run.getFile("design_enrichment.csv"), "csv", importParams,
-		{ cpu: 1, mem: "16GiB" })
+		{ cpu: 1 })
 
 	trace := pSpec.makeTrace(traceSpec,
 		{
@@ -323,7 +326,7 @@ designBody := func(args) {
 
 	// Plot data. The line and bar plots read the same frame, as in classic mode
 	importPlot := func(file, params) {
-		return pframes.exportFrame(xsv.importFile(plots.getFile(file), "csv", params, { cpu: 1, mem: "16GiB" }))
+		return pframes.exportFrame(xsv.importFile(plots.getFile(file), "csv", params, { cpu: 1 }))
 	}
 	freqPf := importPlot("plot_freq.csv", pfDesignPlots.freqColumns(abundanceSpec, plan))
 	outputs := {
@@ -511,10 +514,9 @@ wf.body(func(args) {
 
 	runDownsampling := exec.builder().
 		software(downsamplingSw).
-		mem("32GiB").
-		cpu(8).
+		resources({ onCPU: { cpu: 8, ram: ramFromInput(5.5, 2048, "32GiB") } }).
 		writeFile("downsampling.json", json.encode(downsampling)).
-		addFile("input.csv", cloneTable).
+		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
 		run()
 	downsamplingFile := runDownsampling.getFile("result.csv")
@@ -536,9 +538,8 @@ wf.body(func(args) {
 		// Run enrichment script with boolean filtering flags for reliable cache differentiation
 		calculateEnrichment := exec.builder().
 			software(assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-enrichment")).
-			mem("32GiB").
-			cpu(8).
-			addFile("inputFile.csv", downsamplingFile).
+			resources({ onCPU: { cpu: 8, ram: ramFromInput(31, 1024, "32GiB") } }).
+			addFile("inputFile.csv", downsamplingFile, { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).
 			arg("--enrichment_threshold").arg(string(args.enrichmentThreshold)).
@@ -664,27 +665,27 @@ wf.body(func(args) {
 		antigenControlConfig.controlEnabled, addPresentInNegControl,
 		addMaxNegControlEnrichment, antigenControlConfig.sequencedLibraryEnabled)
 	enrichmentPf := xsv.importFile(enrichCsv, "csv", enrichmentImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		{ cpu: 1 })
 	controlScatterPf := undefined
 	if antigenControlConfig.controlEnabled {
 		controlScatterImportParams := pfControlScatterConv.getColumns(abundanceSpec,
 			conditionOrder, addPresentInNegControl, addMaxNegControlEnrichment)
 		controlScatterPf = xsv.importFile(enrichCsv, "csv", controlScatterImportParams,
-			{ cpu: 1, mem: "32GiB" })
+			{ cpu: 1 })
 	}
 
 	bubbleImportParams := pfBubbleConv.getColumns(abundanceSpec, addPresentInNegControl,
 		addMaxNegControlEnrichment)
 	bubblePf := xsv.importFile(calculateEnrichment.getFile("bubble_data.csv"), "csv", bubbleImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		{ cpu: 1 })
 
 	lineImportParams := pfStackedConv.getColumns(abundanceSpec, addPresentInNegControl, addMaxNegControlEnrichment)
 	linePf := xsv.importFile(calculateEnrichment.getFile("top_10.csv"), "csv", lineImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		{ cpu: 1 })
 
 	stackedImportParams := pfStackedConv.getColumns(abundanceSpec, addPresentInNegControl, addMaxNegControlEnrichment)
 	stackedPf := xsv.importFile(calculateEnrichment.getFile("top_enriched.csv"), "csv", stackedImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		{ cpu: 1 })
 
 	topEnrichedColCsv := calculateEnrichment.getFile("highest_enrichment_clonotype.csv")
 
@@ -695,7 +696,7 @@ wf.body(func(args) {
 		addMaxNegControlEnrichment,
 		antigenControlConfig.sequencedLibraryEnabled)
 	frequencyPf := xsv.importFile(enrichCsv, "csv", frequencyImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		{ cpu: 1 })
 
 	// Prepare pFrame to be exported
 	// Two traces: condition order (block label) and downsampling
@@ -862,18 +863,16 @@ wf.body(func(args) {
 		// Same downsampling pipeline as the cluster-level frequencies.
 		clonoDownsampling := exec.builder().
 			software(downsamplingSw).
-			mem("32GiB").
-			cpu(8).
+			resources({ onCPU: { cpu: 8, ram: ramFromInput(5.5, 2048, "32GiB") } }).
 			writeFile("downsampling.json", json.encode(downsampling)).
-			addFile("input.csv", clonoCloneTable).
+			addFile("input.csv", clonoCloneTable, { tag: "input" }).
 			saveFile("result.csv").
 			run()
 
 		clonoMaxFreq := exec.builder().
 			software(clonotypeMaxFreqSw).
-			mem("32GiB").
-			cpu(1).
-			addFile("inputFile.csv", clonoDownsampling.getFile("result.csv")).
+			resources({ onCPU: { cpu: 1, ram: ramFromInput(20, 512, "32GiB") } }).
+			addFile("inputFile.csv", clonoDownsampling.getFile("result.csv"), { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).
 			arg("--output").arg("clonotype_max_frequency.csv")
@@ -888,7 +887,7 @@ wf.body(func(args) {
 
 		clonoFreqImportParams := pfClonotypeFrequencyConv.getColumns(clonoAbundanceSpec, downsampling, conditionOrder, blockId, elementLabel)
 		clonoFreqPf := xsv.importFile(clonoMaxFreq.getFile("clonotype_max_frequency.csv"), "csv", clonoFreqImportParams,
-			{ cpu: 1, mem: "16GiB" })
+			{ cpu: 1 })
 
 		// Two traces: condition order (block label) and downsampling
 		clonoTrace := pSpec.makeTrace(clonoAbundanceSpec,

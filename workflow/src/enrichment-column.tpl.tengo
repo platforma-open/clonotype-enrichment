@@ -58,7 +58,7 @@ self.body(func(args) {
     exportFile := xsv.importFile(topEnrichedColCsv, 
                                 "csv",
                                 enrichmentImportParamsExport,
-                                { cpu: 1, mem: "16GiB" })
+                                { cpu: 1 })
 
     // Make trace with condition order (max enrichment will differ depending on the order)
     // Downsampling is also important to add to the label

@@ -178,7 +178,7 @@ self.body(func(args) {
 		columns: valueColumns,
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-	}, {cpu: 1, mem: "8GiB"})
+	}, {cpu: 1})
 
 	// A subset run roots the trace in the filter (dataset -> the block that made the subset).
 	traceSpec := is_undefined(args.traceSpec) ? args.abundanceSpec : args.traceSpec
@@ -216,7 +216,7 @@ self.body(func(args) {
 	table := "empty"
 	if forTable {
 		tableFrame := pframes.pFrameBuilder()
-		main := xsv.importFile(args.mainCsv, "csv", args.mainImportParams, {cpu: 1, mem: "32GiB"})
+		main := xsv.importFile(args.mainCsv, "csv", args.mainImportParams, {cpu: 1})
 		for col in args.mainImportParams.columns {
 			tableFrame.add(col.id, main[col.id + ".spec"], main[col.id + ".data"])
 		}
