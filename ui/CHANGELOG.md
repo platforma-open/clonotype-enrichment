@@ -1,5 +1,14 @@
 # @platforma-open/milaboratories.clonotype-enrichment.ui
 
+## 5.1.0
+
+### Patch Changes
+
+- f4648f1: Update the block SDK to 1.97.
+- Updated dependencies [f61905b]
+- Updated dependencies [f4648f1]
+  - @platforma-open/milaboratories.clonotype-enrichment.model@5.1.0
+
 ## 5.0.6
 
 ### Patch Changes

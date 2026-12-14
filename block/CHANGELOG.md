@@ -1,5 +1,12 @@
 # @platforma-open/milaboratories.clonotype-enrichment
 
+## 5.1.0
+
+### Patch Changes
+
+- f61905b: The block declares `applyParams`, so its params can be written onto an existing block as well as onto a new one. Table and graph states are kept; the subtitle label and the design plan are kept only while the settings they were derived from stay the same.
+- f4648f1: Update the block SDK to 1.97.
+
 ## 5.0.6
 
 ### Patch Changes
