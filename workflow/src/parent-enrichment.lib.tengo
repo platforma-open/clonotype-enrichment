@@ -79,6 +79,7 @@ runParentEnrichment := func(conditions, enrichmentRun, opts) {
 		saveFileContent("summary.json").
 		printErrStreamToStdout().
 		saveStdoutContent().
+		oomRetry().
 		run()
 }
 

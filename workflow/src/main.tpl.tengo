@@ -70,6 +70,7 @@ calculateAnnotationValues := func(inputFile, enrichmentColumn) {
 		saveFileContent("overall_75.txt").
 		printErrStreamToStdout().
 		saveStdoutContent().
+		oomRetry().
 		run()
 
 	return {
@@ -247,6 +248,7 @@ designBody := func(args) {
 		writeFile("downsampling.json", json.encode(args.downsampling)).
 		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
+		oomRetry().
 		run()
 
 	cmd := exec.builder().
@@ -278,6 +280,7 @@ designBody := func(args) {
 		saveFileContent("stats.json").
 		printErrStreamToStdout().
 		saveStdoutContent().
+		oomRetry().
 		run()
 
 	// Labels enter here, after the numbers are settled: this reads one frame and writes three.
@@ -297,6 +300,7 @@ designBody := func(args) {
 		saveFile("plot_control.csv").
 		printErrStreamToStdout().
 		saveStdoutContent().
+		oomRetry().
 		run()
 
 	importParams := pfDesignConv.getColumns(abundanceSpec, plan, blockId, args.enrichmentThreshold)
@@ -518,6 +522,7 @@ wf.body(func(args) {
 		writeFile("downsampling.json", json.encode(downsampling)).
 		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
+		oomRetry().
 		run()
 	downsamplingFile := runDownsampling.getFile("result.csv")
 
@@ -630,6 +635,7 @@ wf.body(func(args) {
 			saveFileContent("filtered_too_much.txt").
 			printErrStreamToStdout().
 			saveStdoutContent().
+			oomRetry().
 			run()
 	}
 
@@ -867,6 +873,7 @@ wf.body(func(args) {
 			writeFile("downsampling.json", json.encode(downsampling)).
 			addFile("input.csv", clonoCloneTable, { tag: "input" }).
 			saveFile("result.csv").
+			oomRetry().
 			run()
 
 		clonoMaxFreq := exec.builder().
@@ -883,6 +890,7 @@ wf.body(func(args) {
 			saveFile("clonotype_max_frequency.csv").
 			printErrStreamToStdout().
 			saveStdoutContent().
+			oomRetry().
 			run()
 
 		clonoFreqImportParams := pfClonotypeFrequencyConv.getColumns(clonoAbundanceSpec, downsampling, conditionOrder, blockId, elementLabel)
