@@ -2,7 +2,6 @@ resources := import(":resources")
 // Parent normalization and protein-grain pooling: the parent-enrichment step per grain and its columns.
 
 ll := import("@platforma-sdk/workflow-tengo:ll")
-exec := import("@platforma-sdk/workflow-tengo:exec")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
@@ -15,7 +14,6 @@ pfEnrichmentConvExport := import(":pf-enrichment-conv-export")
 parentColumnsTpl := assets.importTemplate(":parent-columns")
 enrichmentColumnTpl := assets.importTemplate(":enrichment-column")
 parentEnrichmentSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:parent-enrichment")
-formula := exec.formula
 
 csvTable := func(fill) {
 	builder := pframes.csvFileBuilder()
@@ -44,7 +42,7 @@ runParentEnrichment := func(conditions, enrichmentRun, opts) {
 	builder := resources.builder().
 		software(parentEnrichmentSw).
 		// 2x measured need, from the size of the enrichment table
-		resources({ onCPU: { cpu: 1, ram: formula.size("input").times(21).plus(formula.mib(512)).atLeast(formula.gib(4)).staticFallback("16GiB") } }).
+		resources({ onCPU: { cpu: 1, ram: resources.ramFromInput(21, 512, "16GiB") } }).
 		addFile("enrichment.csv", enrichmentRun.getFile("enrichment_results.csv"), { tag: "input" }).
 		addFile("counts.csv", enrichmentRun.getFile("counts.csv")).
 		addFile("reference.csv", enrichmentRun.getFile("reference.csv")).

@@ -1,7 +1,14 @@
 exec := import("@platforma-sdk/workflow-tengo:exec")
-limits := import("@platforma-sdk/workflow-tengo:exec.limits")
-queues := import("@platforma-sdk/workflow-tengo:exec.constants")
+execLimits := import("@platforma-sdk/workflow-tengo:exec.limits")
+execConstants := import("@platforma-sdk/workflow-tengo:exec.constants")
 feats := import("@platforma-sdk/workflow-tengo:feats")
+
+f := exec.formula
+
+// The scripts tag their CSV as "input". Allow twice the measured memory.
+ramFromInput := func(slope, interceptMiB, fallback) {
+	return f.size("input").times(slope).plus(f.mib(interceptMiB)).atLeast(f.gib(4)).staticFallback(fallback)
+}
 
 // Keep the original import allocation when the backend cannot size the input.
 importOptions := func(legacyMem) {
@@ -15,10 +22,10 @@ importOptions := func(legacyMem) {
 // Without OOM reporting the SDK starts with the largest retry allocation.
 builder := func() {
 	cmd := exec.builder()
-	if limits.oomFallbacksSupported(queues.HEAVY_QUEUE) {
+	if execLimits.oomFallbacksSupported(execConstants.HEAVY_QUEUE) {
 		cmd.oomRetry()
 	}
 	return cmd
 }
 
-export { builder: builder, importOptions: importOptions }
+export { ramFromInput: ramFromInput, builder: builder, importOptions: importOptions }

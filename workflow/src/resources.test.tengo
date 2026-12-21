@@ -1,0 +1,16 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+units := import("@platforma-sdk/workflow-tengo:units")
+f := import("@platforma-sdk/workflow-tengo:exec.formula")
+resources := import(":resources")
+
+TestRamFromInput := func() {
+	ram := resources.ramFromInput(6.5, 512, "16GiB")
+	files := ["input.csv"]
+	ast := f.resolveAst(ram, { input: files }, files)
+	eval := func(bytes) {
+		return f.evaluateResource(ast, { size: func(files) { return bytes } }, "test")
+	}
+	test.isEqual(4 * units.GiB, eval(0))
+	test.isEqual(7 * units.GiB, eval(units.GiB))
+	test.isEqual("16GiB", f.fallbackOf(ram))
+}

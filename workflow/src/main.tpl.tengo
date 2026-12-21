@@ -2,7 +2,6 @@ feats := import("@platforma-sdk/workflow-tengo:feats")
 resources := import(":resources")
 // "hello world"
 wf := import("@platforma-sdk/workflow-tengo:workflow")
-exec := import("@platforma-sdk/workflow-tengo:exec")
 assets:= import("@platforma-sdk/workflow-tengo:assets")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
@@ -20,12 +19,6 @@ buildMainExportTpl := assets.importTemplate(":build-main-export")
 enrichmentColumnTpl := assets.importTemplate(":enrichment-column")
 downsamplingSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:downsampling")
 clonotypeMaxFreqSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:clonotype-max-frequency")
-
-// RAM from the size of the CSV a script reads (file tag "input"): 2x measured need
-formula := exec.formula
-ramFromInput := func(slope, interceptMiB, fallback) {
-	return formula.size("input").times(slope).plus(formula.mib(interceptMiB)).atLeast(formula.gib(4)).staticFallback(fallback)
-}
 
 parentInputs := import(":parent-inputs")
 parentEnrichment := import(":parent-enrichment")
@@ -248,7 +241,7 @@ designBody := func(args) {
 
 	runDownsampling := resources.builder().
 		software(downsamplingSw).
-		resources({ onCPU: { cpu: 8, ram: ramFromInput(5.5, 2048, "32GiB") } }).
+		resources({ onCPU: { cpu: 8, ram: resources.ramFromInput(5.5, 2048, "32GiB") } }).
 		writeFile("downsampling.json", json.encode(args.downsampling)).
 		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
@@ -256,7 +249,7 @@ designBody := func(args) {
 
 	cmd := resources.builder().
 		software(designEnrichmentSw).
-		resources({ onCPU: { cpu: 2, ram: ramFromInput(6.5, 512, "16GiB") } }).
+		resources({ onCPU: { cpu: 2, ram: resources.ramFromInput(6.5, 512, "16GiB") } }).
 		addFile("input.csv", runDownsampling.getFile("result.csv"), { tag: "input" }).
 		writeFile("plan.json", json.encode(planStructure(plan))).
 		arg("--input").arg("input.csv").
@@ -519,7 +512,7 @@ wf.body(func(args) {
 
 	runDownsampling := resources.builder().
 		software(downsamplingSw).
-		resources({ onCPU: { cpu: 8, ram: ramFromInput(5.5, 2048, "32GiB") } }).
+		resources({ onCPU: { cpu: 8, ram: resources.ramFromInput(5.5, 2048, "32GiB") } }).
 		writeFile("downsampling.json", json.encode(downsampling)).
 		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
@@ -543,7 +536,7 @@ wf.body(func(args) {
 		// Run enrichment script with boolean filtering flags for reliable cache differentiation
 		calculateEnrichment := resources.builder().
 			software(assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-enrichment")).
-			resources({ onCPU: { cpu: 8, ram: ramFromInput(31, 1024, "32GiB") } }).
+			resources({ onCPU: { cpu: 8, ram: resources.ramFromInput(31, 1024, "32GiB") } }).
 			addFile("inputFile.csv", downsamplingFile, { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).
@@ -868,7 +861,7 @@ wf.body(func(args) {
 		// Same downsampling pipeline as the cluster-level frequencies.
 		clonoDownsampling := resources.builder().
 			software(downsamplingSw).
-			resources({ onCPU: { cpu: 8, ram: ramFromInput(5.5, 2048, "32GiB") } }).
+			resources({ onCPU: { cpu: 8, ram: resources.ramFromInput(5.5, 2048, "32GiB") } }).
 			writeFile("downsampling.json", json.encode(downsampling)).
 			addFile("input.csv", clonoCloneTable, { tag: "input" }).
 			saveFile("result.csv").
@@ -876,7 +869,7 @@ wf.body(func(args) {
 
 		clonoMaxFreq := resources.builder().
 			software(clonotypeMaxFreqSw).
-			resources({ onCPU: { cpu: 1, ram: ramFromInput(20, 512, "32GiB") } }).
+			resources({ onCPU: { cpu: 1, ram: resources.ramFromInput(20, 512, "32GiB") } }).
 			addFile("inputFile.csv", clonoDownsampling.getFile("result.csv"), { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).
