@@ -7,5 +7,5 @@
 ---
 
 - Downsampling, enrichment, frequency and parent-enrichment steps request memory from the size of their input table instead of a fixed 16-32 GiB, so small datasets start sooner and large ones get the memory they need
-- A step that runs out of memory now retries up to twice, each time with double the memory
+- On queues that report out-of-memory failures, eligible steps retry up to twice with double the memory each time
 - Small bug fixes and improvements

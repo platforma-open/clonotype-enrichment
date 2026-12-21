@@ -1,3 +1,4 @@
+resources := import(":resources")
 // Parent normalization and protein-grain pooling: the parent-enrichment step per grain and its columns.
 
 ll := import("@platforma-sdk/workflow-tengo:ll")
@@ -40,7 +41,7 @@ parentTables := func(axisSpec, mutationCount, parentLink, parentAxisSpec) {
 
 // opts: parents (from parentTables), controlPairs (bool), errors ({ntRun, proteinMap})
 runParentEnrichment := func(conditions, enrichmentRun, opts) {
-	builder := exec.builder().
+	builder := resources.builder().
 		software(parentEnrichmentSw).
 		// 2x measured need, from the size of the enrichment table
 		resources({ onCPU: { cpu: 1, ram: formula.size("input").times(21).plus(formula.mib(512)).atLeast(formula.gib(4)).staticFallback("16GiB") } }).
@@ -79,7 +80,6 @@ runParentEnrichment := func(conditions, enrichmentRun, opts) {
 		saveFileContent("summary.json").
 		printErrStreamToStdout().
 		saveStdoutContent().
-		oomRetry().
 		run()
 }
 
@@ -200,7 +200,7 @@ build := func(ctx) {
 				pfEnrichmentConv.getColumns(proteinSpec, ctx.conditionOrder,
 					ctx.antigenControlConfig.controlEnabled, ctx.addPresentInNegControl,
 					ctx.addMaxNegControlEnrichment, ctx.antigenControlConfig.sequencedLibraryEnabled),
-				{ cpu: 1 })
+				resources.importOptions("32GiB"))
 			for comparison in exportComparisons {
 				col := ctx.comparisonExport(proteinSpec, proteinEnrichCsv, proteinEnrichmentPf, comparison, "AA Variants")
 				proteinExports.add("Protein Enrichment - " + comparison, col.spec, col.data)

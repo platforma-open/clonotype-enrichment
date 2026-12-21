@@ -1,3 +1,4 @@
+resources := import(":resources")
 // Columns of one grain built from the parent-enrichment computation, and for the selected grain the
 // whole main-table frame. A child template because the reference mode sits in the domain, and the
 // mode is known only once the computation has run.
@@ -7,7 +8,7 @@ ll := import("@platforma-sdk/workflow-tengo:ll")
 json := import("json")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pSpec := import("@platforma-sdk/workflow-tengo:pframes.spec")
-pframes := import("@platforma-sdk/workflow-tengo:pframes")
+pframes := import("@platforma-sdk/workflow-tengo:pframes.builder")
 maps := import("@platforma-sdk/workflow-tengo:maps")
 
 pfEnrichmentConvExport := import(":pf-enrichment-conv-export")
@@ -178,7 +179,7 @@ self.body(func(args) {
 		columns: valueColumns,
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-	}, {cpu: 1})
+	}, resources.importOptions("8GiB"))
 
 	// A subset run roots the trace in the filter (dataset -> the block that made the subset).
 	traceSpec := is_undefined(args.traceSpec) ? args.abundanceSpec : args.traceSpec
@@ -216,7 +217,7 @@ self.body(func(args) {
 	table := "empty"
 	if forTable {
 		tableFrame := pframes.pFrameBuilder()
-		main := xsv.importFile(args.mainCsv, "csv", args.mainImportParams, {cpu: 1})
+		main := xsv.importFile(args.mainCsv, "csv", args.mainImportParams, resources.importOptions("32GiB"))
 		for col in args.mainImportParams.columns {
 			tableFrame.add(col.id, main[col.id + ".spec"], main[col.id + ".data"])
 		}

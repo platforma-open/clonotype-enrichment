@@ -1,0 +1,24 @@
+exec := import("@platforma-sdk/workflow-tengo:exec")
+limits := import("@platforma-sdk/workflow-tengo:exec.limits")
+queues := import("@platforma-sdk/workflow-tengo:exec.constants")
+feats := import("@platforma-sdk/workflow-tengo:feats")
+
+// Keep the original import allocation when the backend cannot size the input.
+importOptions := func(legacyMem) {
+	opts := { cpu: 1 }
+	if !feats.hasBlobSize {
+		opts.mem = legacyMem
+	}
+	return opts
+}
+
+// Without OOM reporting the SDK starts with the largest retry allocation.
+builder := func() {
+	cmd := exec.builder()
+	if limits.oomFallbacksSupported(queues.HEAVY_QUEUE) {
+		cmd.oomRetry()
+	}
+	return cmd
+}
+
+export { builder: builder, importOptions: importOptions }

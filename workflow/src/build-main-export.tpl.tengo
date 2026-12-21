@@ -1,6 +1,6 @@
 self := import("@platforma-sdk/workflow-tengo:tpl")
 render := import("@platforma-sdk/workflow-tengo:render")
-pframes := import("@platforma-sdk/workflow-tengo:pframes")
+pframes := import("@platforma-sdk/workflow-tengo:pframes.builder")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 
 enrichmentColumnTpl := assets.importTemplate(":enrichment-column")
