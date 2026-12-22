@@ -532,7 +532,7 @@ wf.body(func(args) {
 		// Run enrichment script with boolean filtering flags for reliable cache differentiation
 		calculateEnrichment := resources.builder().
 			software(assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-enrichment")).
-			resources(resources.enrichment).
+			resources(resources.enrichment(FilteringConfig.baseFilter == "none", withParentInputs)).
 			addFile("inputFile.csv", downsamplingFile, { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).

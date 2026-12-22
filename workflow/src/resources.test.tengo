@@ -21,10 +21,31 @@ TestScriptRequests := func() {
 		test.isEqual(expectedMiB * units.MiB, evaluate(2 * units.GiB))
 	}
 	check(resources.downsampling, 8, 13312, "32GiB")
-	check(resources.design, 2, 13824, "16GiB")
-	check(resources.enrichment, 8, 74752, "32GiB")
-	check(resources.maxFrequency, 1, 41472, "32GiB")
-	check(resources.parent, 1, 43520, "16GiB")
+	check(resources.design, 2, 27136, "16GiB")
+	check(resources.enrichment(false, false), 8, 74752, "32GiB")
+	check(resources.enrichment(false, true), 8, 115712, "32GiB")
+	for parents in [false, true] {
+		check(resources.enrichment(true, parents), 8, 173056, "32GiB")
+	}
+	check(resources.maxFrequency, 1, 55808, "32GiB")
+}
+
+TestParentInputs := func() {
+	ram := resources.parent.onCPU.ram
+	test.isEqual(1, resources.parent.onCPU.cpu)
+	test.isEqual("16GiB", f.fallbackOf(ram))
+	files := ["counts.csv", "enrichment.csv", "protein_map.csv", "reference.csv"]
+	ast := f.resolveAst(ram, { input: ["enrichment.csv"] }, files)
+	evaluate := func(csv, total) {
+		return f.evaluateResource(ast, { size: func(names) {
+			if names == ["enrichment.csv"] { return csv }
+			test.isEqual(files, names)
+			return total
+		} }, "ram")
+	}
+	test.isEqual(4 * units.GiB, evaluate(1, 4))
+	test.isEqual(75 * units.GiB + 512 * units.MiB, evaluate(557, 15 * units.GiB))
+	test.isEqual(43520 * units.MiB, evaluate(2 * units.GiB, 3 * units.GiB))
 }
 
 TestTableSizing := func() {
@@ -45,7 +66,7 @@ TestTableSizing := func() {
 
 TestRetries := func() {
 	for enabled in [false, true] {
-		cmd := resources.builderForQueue(enabled).resources(resources.enrichment)
+		cmd := resources.builderForQueue(enabled).resources(resources.enrichment(false, false))
 		if enabled {
 			for bytes in [64 * units.GiB, 128 * units.GiB] {
 				cmd = cmd._fallbackEntries().OOM[0].builder
