@@ -19,9 +19,10 @@ importOptions := func(legacyMem) {
 	return opts
 }
 
-// Without OOM reporting the SDK starts with the largest retry allocation.
 builder := func() {
 	cmd := exec.builder()
+	// Without OOM reporting, oomRetry() starts with the largest retry
+	// allocation. Keep the original request on unsupported queues.
 	if execLimits.oomFallbacksSupported(execConstants.HEAVY_QUEUE) {
 		cmd.oomRetry()
 	}
