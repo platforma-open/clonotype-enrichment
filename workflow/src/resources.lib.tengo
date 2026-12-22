@@ -11,9 +11,10 @@ ramFromInput := func(slope, interceptMiB, fallback) {
 	return f.size("input").times(slope).plus(f.mib(interceptMiB)).atLeast(f.gib(4)).staticFallback(fallback)
 }
 
-// Keep the original import allocation when the backend cannot size the input.
 importOptions := func(legacyMem) {
 	opts := { cpu: 1 }
+	// Older backends cannot determine input size.
+	// Preserve each import's previous allocation on those backends.
 	if !feats.hasBlobSize {
 		opts.mem = legacyMem
 	}
