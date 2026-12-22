@@ -7,34 +7,51 @@ f := exec.formula
 
 // The scripts tag their CSV as "input". Allow twice the measured memory.
 // Backends without resource formulas keep each script's previous allocation.
-ramFromInput := func(slope, interceptMiB, fallback) {
-	return f.size("input").times(slope).plus(f.mib(interceptMiB)).atLeast(f.gib(4)).staticFallback(fallback)
+step := func(cpu, slope, interceptMiB, fallback) {
+	ram := f.size("input").times(slope).plus(f.mib(interceptMiB)).atLeast(f.gib(4)).staticFallback(fallback)
+	return { onCPU: { cpu: cpu, ram: ram } }
 }
 
-importOptions := func(legacyMem) {
+importOptions := func(legacyMem, hasBlobSize) {
 	opts := { cpu: 1 }
 	// Older backends cannot determine input size.
 	// Preserve each import's previous allocation on those backends.
-	if !feats.hasBlobSize {
+	if !hasBlobSize {
 		opts.mem = legacyMem
 	}
 	return opts
 }
 
-builder := func() {
+builder := func(canRetry) {
 	cmd := exec.builder()
 	// Without OOM reporting, oomRetry() starts with the largest retry
 	// allocation. Keep the original request on unsupported queues.
-	if execLimits.oomFallbacksSupported(execConstants.HEAVY_QUEUE) {
+	if canRetry {
 		cmd.oomRetry()
 	}
 	return cmd
 }
 
+definitionExport := func(table, hasBlobSize) {
+	table.cpu(1)
+	// Older backends cannot determine input size.
+	// Preserve the previous 16 GiB allocation on those backends.
+	if !hasBlobSize {
+		table.mem("16GiB")
+	}
+	return table
+}
+
 export {
-	ramFromInput: ramFromInput,
+	downsampling: step(8, 5.5, 2048, "32GiB"),
+	design: step(2, 6.5, 512, "16GiB"),
 	// Include the higher memory demand observed with six conditions.
-	enrichmentRam: ramFromInput(36, 1024, "32GiB"),
-	builder: builder,
-	importOptions: importOptions
+	enrichment: step(8, 36, 1024, "32GiB"),
+	maxFrequency: step(1, 20, 512, "32GiB"),
+	parent: step(1, 21, 512, "16GiB"),
+	definitionExport: definitionExport,
+	builder: func() { return builder(execLimits.oomFallbacksSupported(execConstants.HEAVY_QUEUE)) },
+	builderForQueue: builder,
+	importOptions: func(mem) { return importOptions(mem, feats.hasBlobSize) },
+	importOptionsForBackend: importOptions
 }

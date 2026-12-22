@@ -42,7 +42,7 @@ runParentEnrichment := func(conditions, enrichmentRun, opts) {
 	builder := resources.builder().
 		software(parentEnrichmentSw).
 		// 2x measured need, from the size of the enrichment table
-		resources({ onCPU: { cpu: 1, ram: resources.ramFromInput(21, 512, "16GiB") } }).
+		resources(resources.parent).
 		addFile("enrichment.csv", enrichmentRun.getFile("enrichment_results.csv"), { tag: "input" }).
 		addFile("counts.csv", enrichmentRun.getFile("counts.csv")).
 		addFile("reference.csv", enrichmentRun.getFile("reference.csv")).

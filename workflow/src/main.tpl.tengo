@@ -148,13 +148,7 @@ buildClonotypeDefinitionFile := func(columns, args, abundanceSpec) {
 		table.add(columns.getColumn(columnRef), {header: "clonotypeDefinition_" + i})
 	}
 	table.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
-	table.cpu(1)
-	// Older backends cannot determine input size.
-	// Preserve the previous 16 GiB allocation on those backends.
-	if !feats.hasBlobSize {
-		table.mem("16GiB")
-	}
-	return table.build()
+	return resources.definitionExport(table, feats.hasBlobSize).build()
 }
 
 // The plan with every label taken out. The file a step is given is what decides whether it runs
@@ -243,7 +237,7 @@ designBody := func(args) {
 
 	runDownsampling := resources.builder().
 		software(downsamplingSw).
-		resources({ onCPU: { cpu: 8, ram: resources.ramFromInput(5.5, 2048, "32GiB") } }).
+		resources(resources.downsampling).
 		writeFile("downsampling.json", json.encode(args.downsampling)).
 		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
@@ -251,7 +245,7 @@ designBody := func(args) {
 
 	cmd := resources.builder().
 		software(designEnrichmentSw).
-		resources({ onCPU: { cpu: 2, ram: resources.ramFromInput(6.5, 512, "16GiB") } }).
+		resources(resources.design).
 		addFile("input.csv", runDownsampling.getFile("result.csv"), { tag: "input" }).
 		writeFile("plan.json", json.encode(planStructure(plan))).
 		arg("--input").arg("input.csv").
@@ -514,7 +508,7 @@ wf.body(func(args) {
 
 	runDownsampling := resources.builder().
 		software(downsamplingSw).
-		resources({ onCPU: { cpu: 8, ram: resources.ramFromInput(5.5, 2048, "32GiB") } }).
+		resources(resources.downsampling).
 		writeFile("downsampling.json", json.encode(downsampling)).
 		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
@@ -538,7 +532,7 @@ wf.body(func(args) {
 		// Run enrichment script with boolean filtering flags for reliable cache differentiation
 		calculateEnrichment := resources.builder().
 			software(assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-enrichment")).
-			resources({ onCPU: { cpu: 8, ram: resources.enrichmentRam } }).
+			resources(resources.enrichment).
 			addFile("inputFile.csv", downsamplingFile, { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).
@@ -863,7 +857,7 @@ wf.body(func(args) {
 		// Same downsampling pipeline as the cluster-level frequencies.
 		clonoDownsampling := resources.builder().
 			software(downsamplingSw).
-			resources({ onCPU: { cpu: 8, ram: resources.ramFromInput(5.5, 2048, "32GiB") } }).
+			resources(resources.downsampling).
 			writeFile("downsampling.json", json.encode(downsampling)).
 			addFile("input.csv", clonoCloneTable, { tag: "input" }).
 			saveFile("result.csv").
@@ -871,7 +865,7 @@ wf.body(func(args) {
 
 		clonoMaxFreq := resources.builder().
 			software(clonotypeMaxFreqSw).
-			resources({ onCPU: { cpu: 1, ram: resources.ramFromInput(20, 512, "32GiB") } }).
+			resources(resources.maxFrequency).
 			addFile("inputFile.csv", clonoDownsampling.getFile("result.csv"), { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).

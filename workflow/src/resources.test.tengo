@@ -1,24 +1,57 @@
 test := import("@platforma-sdk/workflow-tengo:test")
 units := import("@platforma-sdk/workflow-tengo:units")
 f := import("@platforma-sdk/workflow-tengo:exec.formula")
+pframes := import("@platforma-sdk/workflow-tengo:pframes")
 resources := import(":resources")
 
-evaluate := func(ram, bytes) {
-	files := ["input.csv"]
-	ast := f.resolveAst(ram, { input: files }, files)
-	return f.evaluateResource(ast, { size: func(files) { return bytes } }, "test")
+TestScriptRequests := func() {
+	check := func(step, cpu, expectedMiB, fallback) {
+		test.isEqual(cpu, step.onCPU.cpu)
+		ram := step.onCPU.ram
+		test.isEqual(fallback, f.fallbackOf(ram))
+		files := ["input.csv"]
+		ast := f.resolveAst(ram, { input: files }, ["input.csv", "other.csv"])
+		evaluate := func(bytes) {
+			return f.evaluateResource(ast, { size: func(names) {
+				test.isEqual(files, names)
+				return bytes
+			} }, "ram")
+		}
+		test.isEqual(4 * units.GiB, evaluate(1))
+		test.isEqual(expectedMiB * units.MiB, evaluate(2 * units.GiB))
+	}
+	check(resources.downsampling, 8, 13312, "32GiB")
+	check(resources.design, 2, 13824, "16GiB")
+	check(resources.enrichment, 8, 74752, "32GiB")
+	check(resources.maxFrequency, 1, 41472, "32GiB")
+	check(resources.parent, 1, 43520, "16GiB")
 }
 
-TestRamFromInput := func() {
-	ram := resources.ramFromInput(6.5, 512, "16GiB")
-	test.isEqual(4 * units.GiB, evaluate(ram, 0))
-	test.isEqual(7 * units.GiB, evaluate(ram, units.GiB))
-	test.isEqual("16GiB", f.fallbackOf(ram))
+TestTableSizing := func() {
+	for hasSize in [false, true] {
+		opts := {}
+		table := pframes.csvFileBuilder()
+		cpu := table.cpu
+		mem := table.mem
+		table.cpu = func(n) { opts.cpu = n; return cpu(n) }
+		table.mem = func(m) { opts.mem = m; return mem(m) }
+		resources.definitionExport(table, hasSize)
+		test.isEqual(hasSize ? { cpu: 1 } : { cpu: 1, mem: "16GiB" }, opts)
+		for mem in ["8GiB", "16GiB", "32GiB"] {
+			test.isEqual(hasSize ? { cpu: 1 } : { cpu: 1, mem: mem }, resources.importOptionsForBackend(mem, hasSize))
+		}
+	}
 }
 
-TestEnrichmentRam := func() {
-	ram := resources.enrichmentRam
-	test.isEqual(4 * units.GiB, evaluate(ram, 1))
-	test.isEqual(73 * units.GiB, evaluate(ram, 2 * units.GiB))
-	test.isEqual("32GiB", f.fallbackOf(ram))
+TestRetries := func() {
+	for enabled in [false, true] {
+		cmd := resources.builderForQueue(enabled).resources(resources.enrichment)
+		if enabled {
+			for bytes in [64 * units.GiB, 128 * units.GiB] {
+				cmd = cmd._fallbackEntries().OOM[0].builder
+				test.isEqual(string(bytes) + "b", cmd._ramRequest())
+			}
+		}
+		test.isTrue(is_undefined(cmd._fallbackEntries()), "no additional retries")
+	}
 }
