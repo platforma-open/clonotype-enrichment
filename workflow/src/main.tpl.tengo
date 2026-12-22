@@ -149,6 +149,8 @@ buildClonotypeDefinitionFile := func(columns, args, abundanceSpec) {
 	}
 	table.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
 	table.cpu(1)
+	// Older backends cannot determine input size.
+	// Preserve the previous 16 GiB allocation on those backends.
 	if !feats.hasBlobSize {
 		table.mem("16GiB")
 	}
