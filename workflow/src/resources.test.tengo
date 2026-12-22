@@ -3,14 +3,22 @@ units := import("@platforma-sdk/workflow-tengo:units")
 f := import("@platforma-sdk/workflow-tengo:exec.formula")
 resources := import(":resources")
 
-TestRamFromInput := func() {
-	ram := resources.ramFromInput(6.5, 512, "16GiB")
+evaluate := func(ram, bytes) {
 	files := ["input.csv"]
 	ast := f.resolveAst(ram, { input: files }, files)
-	eval := func(bytes) {
-		return f.evaluateResource(ast, { size: func(files) { return bytes } }, "test")
-	}
-	test.isEqual(4 * units.GiB, eval(0))
-	test.isEqual(7 * units.GiB, eval(units.GiB))
+	return f.evaluateResource(ast, { size: func(files) { return bytes } }, "test")
+}
+
+TestRamFromInput := func() {
+	ram := resources.ramFromInput(6.5, 512, "16GiB")
+	test.isEqual(4 * units.GiB, evaluate(ram, 0))
+	test.isEqual(7 * units.GiB, evaluate(ram, units.GiB))
 	test.isEqual("16GiB", f.fallbackOf(ram))
+}
+
+TestEnrichmentRam := func() {
+	ram := resources.enrichmentRam
+	test.isEqual(4 * units.GiB, evaluate(ram, 1))
+	test.isEqual(73 * units.GiB, evaluate(ram, 2 * units.GiB))
+	test.isEqual("32GiB", f.fallbackOf(ram))
 }

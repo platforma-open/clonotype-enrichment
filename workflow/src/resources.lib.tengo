@@ -28,4 +28,10 @@ builder := func() {
 	return cmd
 }
 
-export { ramFromInput: ramFromInput, builder: builder, importOptions: importOptions }
+export {
+	ramFromInput: ramFromInput,
+	// Include the higher memory demand observed with six conditions.
+	enrichmentRam: ramFromInput(36, 1024, "32GiB"),
+	builder: builder,
+	importOptions: importOptions
+}
