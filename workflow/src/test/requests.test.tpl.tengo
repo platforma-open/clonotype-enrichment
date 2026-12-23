@@ -32,6 +32,6 @@ self.body(func(inputs) {
 	elements := f._internal.outputMetric("elements", "test", report)
 	return { attempts: smart.createJsonResource({
 		ordinary: attemptsFor(undefined, undefined, 2 * units.GiB),
-		wide: attemptsFor(resources.comparisonCounts(24, {}), elements, 10 * units.MiB)
+		wide: attemptsFor(resources.comparisonCounts(24, {}, false), elements, 10 * units.MiB)
 	}) }
 })

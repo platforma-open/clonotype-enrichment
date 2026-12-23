@@ -470,7 +470,17 @@ wf.body(func(args) {
 
 	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args)
 
-	counts := feats.hasBlobSize ? resources.comparisonCounts(len(conditionOrder), antigenControlConfig) : undefined
+	variantAxisSpec := abundanceSpec.axesSpec[1]
+	inputs := parentInputs.resolve({
+		mutationCount: columns.getColumns("mutationCount"),
+		parentLink: columns.getColumns("parentLink"),
+		aaToNt: columns.getColumns("aaToNt"),
+		aaMutationCounts: columns.getColumns("aaMutationCounts"),
+		parentLinks: columns.getColumns("parentLinks")
+	}, variantAxisSpec)
+	withParentStep := inputs.parentMode || inputs.pooling
+
+	counts := feats.hasBlobSize ? resources.comparisonCounts(len(conditionOrder), antigenControlConfig, withParentStep) : undefined
 	downsamplingCmd := resources.builder().
 		software(downsamplingSw).
 		resources(resources.downsampling).
@@ -598,16 +608,6 @@ wf.body(func(args) {
 			saveStdoutContent().
 			run()
 	}
-
-	variantAxisSpec := abundanceSpec.axesSpec[1]
-	inputs := parentInputs.resolve({
-		mutationCount: columns.getColumns("mutationCount"),
-		parentLink: columns.getColumns("parentLink"),
-		aaToNt: columns.getColumns("aaToNt"),
-		aaMutationCounts: columns.getColumns("aaMutationCounts"),
-		parentLinks: columns.getColumns("parentLinks")
-	}, variantAxisSpec)
-	withParentStep := inputs.parentMode || inputs.pooling
 
 	calculateEnrichment := runEnrichment(undefined, withParentStep)
 
