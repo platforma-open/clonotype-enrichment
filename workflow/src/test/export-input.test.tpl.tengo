@@ -1,0 +1,20 @@
+self := import("@platforma-sdk/workflow-tengo:tpl")
+file := import("@platforma-sdk/workflow-tengo:file")
+exportInput := import(":export-input")
+
+self.defineOutputs("plain", "filtered", "design", "subset", "mutations", "links", "mapping", "definition")
+self.body(func(inputs) {
+	col := func(id) { return { spec: inputs.specs[id], data: inputs[id] } }
+	abundance := col("abundance")
+	axis := abundance.spec.axesSpec[1]
+	return {
+		definition: file.exportFile(exportInput.definition([col("first"), col("second")], false)),
+		plain: file.exportFile(exportInput.clones(abundance, undefined, col("condition"), col("antigen"))),
+		filtered: file.exportFile(exportInput.clones(abundance, col("subset"), col("condition"), col("antigen"))),
+		design: file.exportFile(exportInput.clones(abundance, undefined, undefined, undefined)),
+		subset: file.exportFile(exportInput.clones(abundance, col("subset"), undefined, undefined)),
+		mutations: file.exportFile(exportInput.parent(col("mutations"), "mutationCount", axis, undefined)),
+		links: file.exportFile(exportInput.parent(col("links"), "link", axis, "parentId")),
+		mapping: file.exportFile(exportInput.parent(col("mapping"), "link", axis, "mappedId"))
+	}
+})

@@ -2,6 +2,8 @@ exec := import("@platforma-sdk/workflow-tengo:exec")
 execLimits := import("@platforma-sdk/workflow-tengo:exec.limits")
 execConstants := import("@platforma-sdk/workflow-tengo:exec.constants")
 feats := import("@platforma-sdk/workflow-tengo:feats")
+pt := import("@platforma-sdk/workflow-tengo:pt")
+units := import("@platforma-sdk/workflow-tengo:units")
 
 f := exec.formula
 
@@ -12,12 +14,24 @@ step := func(cpu, slope, interceptMiB, fallback) {
 	return { onCPU: { cpu: cpu, ram: ram } }
 }
 
-importOptions := func(legacyMem, hasBlobSize) {
+// Flat PT formulas preserve the initial request and allow OOM retries.
+sizeExport := func(wf, gib) {
+	wf.cpu(1)
+	if !is_undefined(gib) {
+		bytes := gib * units.GiB
+		wf.memSlope(0).memFloor(bytes).memIntercept(bytes)
+	}
+	return wf
+}
+
+importOptions := func(legacyGiB, hasBlobSize) {
 	opts := { cpu: 1 }
 	// Older backends cannot determine input size.
 	// Preserve each import's previous allocation on those backends.
 	if !hasBlobSize {
-		opts.mem = legacyMem
+		opts.memSlope = 0
+		opts.memFloor = legacyGiB * units.GiB
+		opts.memIntercept = legacyGiB * units.GiB
 	}
 	return opts
 }
@@ -30,16 +44,6 @@ builder := func(canRetry) {
 		cmd.oomRetry()
 	}
 	return cmd
-}
-
-definitionExport := func(table, hasBlobSize) {
-	table.cpu(1)
-	// Older backends cannot determine input size.
-	// Preserve the previous 16 GiB allocation on those backends.
-	if !hasBlobSize {
-		table.mem("16GiB")
-	}
-	return table
 }
 
 enrichment := func(unfiltered, withParentOutputs) {
@@ -55,14 +59,15 @@ parentRam := f.size().times(5).atLeast(f.size("input").times(21)).
 	plus(f.mib(512)).atLeast(f.gib(4)).staticFallback("16GiB")
 
 export {
+	exportWorkflow: func(gib) { return sizeExport(pt.workflow(), gib) },
+	sizeExport: sizeExport,
 	downsampling: step(8, 5.5, 2048, "32GiB"),
 	design: step(2, 13, 512, "16GiB"),
 	enrichment: enrichment,
 	maxFrequency: step(1, 27, 512, "32GiB"),
 	parent: { onCPU: { cpu: 1, ram: parentRam } },
-	definitionExport: definitionExport,
 	builder: func() { return builder(execLimits.oomFallbacksSupported(execConstants.HEAVY_QUEUE)) },
 	builderForQueue: builder,
-	importOptions: func(mem) { return importOptions(mem, feats.hasBlobSize) },
+	importOptions: func(gib) { return importOptions(gib, feats.hasBlobSize) },
 	importOptionsForBackend: importOptions
 }

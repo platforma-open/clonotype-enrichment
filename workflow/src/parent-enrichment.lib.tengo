@@ -1,4 +1,5 @@
 resources := import(":resources")
+exportInput := import(":export-input")
 // Parent normalization and protein-grain pooling: the parent-enrichment step per grain and its columns.
 
 ll := import("@platforma-sdk/workflow-tengo:ll")
@@ -15,25 +16,10 @@ parentColumnsTpl := assets.importTemplate(":parent-columns")
 enrichmentColumnTpl := assets.importTemplate(":enrichment-column")
 parentEnrichmentSw := assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:parent-enrichment")
 
-csvTable := func(fill) {
-	builder := pframes.csvFileBuilder()
-	fill(builder)
-	builder.mem("8GiB")
-	builder.cpu(1)
-	return builder.build()
-}
-
-parentTables := func(axisSpec, mutationCount, parentLink, parentAxisSpec) {
+parentTables := func(axisSpec, mutationCount, parentLink) {
 	return {
-		mutations: csvTable(func(b) {
-			b.setAxisHeader(axisSpec, "elementId")
-			b.add(mutationCount, {header: "mutationCount"})
-		}),
-		links: csvTable(func(b) {
-			b.setAxisHeader(axisSpec, "elementId")
-			b.setAxisHeader(parentAxisSpec, "parentId")
-			b.add(parentLink, {header: "link"})
-		})
+		mutations: exportInput.parent(mutationCount, "mutationCount", axisSpec, undefined),
+		links: exportInput.parent(parentLink, "link", axisSpec, "parentId")
 	}
 }
 
@@ -138,7 +124,7 @@ build := func(ctx) {
 
 	if inputs.parentMode || inputs.pooling {
 		parentRun := runParentEnrichment(conditions, ctx.enrichmentRun, {
-			parents: inputs.parentMode ? parentTables(variantAxisSpec, inputs.mutationCount, inputs.parentLink, inputs.parentAxis) : undefined,
+			parents: inputs.parentMode ? parentTables(variantAxisSpec, inputs.mutationCount, inputs.parentLink) : undefined,
 			controlPairs: ctx.addMaxNegControlEnrichment
 		})
 		built := parentColumns(parentRun, variantAxisSpec, inputs.parentMode, false, true, "", undefined)
@@ -152,11 +138,7 @@ build := func(ctx) {
 		proteinSpec := copy(abundanceSpec)
 		proteinSpec.axesSpec = [abundanceSpec.axesSpec[0], proteinAxisSpec]
 
-		proteinMap := csvTable(func(b) {
-			b.setAxisHeader(variantAxisSpec, "elementId")
-			b.setAxisHeader(proteinAxisSpec, "mappedId")
-			b.add(inputs.proteinLinker, {header: "link"})
-		})
+		proteinMap := exportInput.parent(inputs.proteinLinker, "link", variantAxisSpec, "mappedId")
 		proteinRun := ctx.runEnrichment(proteinMap, true)
 		proteinEnrichCsv := proteinRun.getFile("enrichment_results.csv")
 		proteinHighestCsv := proteinRun.getFile("highest_enrichment_clonotype.csv")
@@ -197,7 +179,7 @@ build := func(ctx) {
 				pfEnrichmentConv.getColumns(proteinSpec, ctx.conditionOrder,
 					ctx.antigenControlConfig.controlEnabled, ctx.addPresentInNegControl,
 					ctx.addMaxNegControlEnrichment, ctx.antigenControlConfig.sequencedLibraryEnabled),
-				resources.importOptions("32GiB"))
+				resources.importOptions(32))
 			for comparison in exportComparisons {
 				col := ctx.comparisonExport(proteinSpec, proteinEnrichCsv, proteinEnrichmentPf, comparison, "AA Variants")
 				proteinExports.add("Protein Enrichment - " + comparison, col.spec, col.data)
@@ -205,7 +187,7 @@ build := func(ctx) {
 		}
 
 		proteinParentRun := runParentEnrichment(conditions, proteinRun, {
-			parents: inputs.aaParentMode ? parentTables(proteinAxisSpec, inputs.aaMutationCount, inputs.aaParentLink, inputs.aaParentAxis) : undefined,
+			parents: inputs.aaParentMode ? parentTables(proteinAxisSpec, inputs.aaMutationCount, inputs.aaParentLink) : undefined,
 			controlPairs: ctx.addMaxNegControlEnrichment,
 			errors: { ntRun: ctx.enrichmentRun, proteinMap: proteinMap }
 		})

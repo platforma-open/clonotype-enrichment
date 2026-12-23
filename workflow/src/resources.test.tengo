@@ -1,7 +1,6 @@
 test := import("@platforma-sdk/workflow-tengo:test")
 units := import("@platforma-sdk/workflow-tengo:units")
 f := import("@platforma-sdk/workflow-tengo:exec.formula")
-pframes := import("@platforma-sdk/workflow-tengo:pframes")
 resources := import(":resources")
 
 TestScriptRequests := func() {
@@ -49,18 +48,22 @@ TestParentInputs := func() {
 }
 
 TestTableSizing := func() {
-	for hasSize in [false, true] {
+	for gib in [undefined, 8, 16, 32] {
 		opts := {}
-		table := pframes.csvFileBuilder()
-		cpu := table.cpu
-		mem := table.mem
-		table.cpu = func(n) { opts.cpu = n; return cpu(n) }
-		table.mem = func(m) { opts.mem = m; return mem(m) }
-		resources.definitionExport(table, hasSize)
-		test.isEqual(hasSize ? { cpu: 1 } : { cpu: 1, mem: "16GiB" }, opts)
-		for mem in ["8GiB", "16GiB", "32GiB"] {
-			test.isEqual(hasSize ? { cpu: 1 } : { cpu: 1, mem: mem }, resources.importOptionsForBackend(mem, hasSize))
+		wf := {}
+		wf.cpu = func(v) { opts.cpu = v; return wf }
+		wf.memSlope = func(v) { opts.memSlope = v; return wf }
+		wf.memFloor = func(v) { opts.memFloor = v; return wf }
+		wf.memIntercept = func(v) { opts.memIntercept = v; return wf }
+		resources.sizeExport(wf, gib)
+		expected := { cpu: 1 }
+		if !is_undefined(gib) {
+			expected.memSlope = 0
+			expected.memFloor = gib * units.GiB
+			expected.memIntercept = gib * units.GiB
 		}
+		test.isEqual(expected, opts)
+		test.isEqual(expected, resources.importOptionsForBackend(gib, is_undefined(gib)))
 	}
 }
 
