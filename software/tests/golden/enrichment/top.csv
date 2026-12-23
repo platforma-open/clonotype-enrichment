@@ -1,0 +1,7 @@
+elementId,Label,Condition,Frequency,Enrichment vs baseline,EnrichmentQuality,MaxPositiveEnrichment
+a,C1,A,0.125,0.0,Stable Binder,2.0
+e,C5,A,0.125,0.0,Weak Binder,1.0
+a,C1,B,0.25,1.0,Stable Binder,2.0
+e,C5,B,0.25,1.0,Weak Binder,1.0
+a,C1,C,0.5,2.0,Stable Binder,2.0
+e,C5,C,0.0,,Weak Binder,1.0

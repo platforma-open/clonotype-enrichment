@@ -1,12 +1,31 @@
 """Compare highest-enrichment CSVs with the original whole-table reduction."""
 import os
 import sys
+from pathlib import Path
 
 import polars as pl
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import enrichment as en  # noqa: E402
+
+
+def test_batched_outputs_match_pre_batching_files(tmp_path, monkeypatch):
+    # Captured from 871feee with this input and Polars 1.33.0. Three comparisons
+    # per element split the five rows into batches of 2, 2, 1. The fixture covers
+    # negative and zero ties, an all-null row and a winner in the final batch.
+    golden = Path(__file__).parent / "golden" / "enrichment"
+    monkeypatch.setattr(en, "_MAX_DETAIL_ROWS", 6)
+    en.hybrid_enrichment_analysis(
+        golden / "input.csv", ["A", "B", "C"],
+        tmp_path / "enrichment.csv", tmp_path / "bubble.csv", tmp_path / "top.csv",
+        top_10_csv=tmp_path / "top10.csv",
+        highest_enrichment_csv=tmp_path / "highest.csv",
+        filtered_too_much_txt=tmp_path / "filtered.txt",
+        top_n_bubble=3, top_n_enriched=2, min_enrichment=0,
+    )
+    for name in ("enrichment.csv", "bubble.csv", "top.csv", "top10.csv", "highest.csv", "filtered.txt"):
+        assert (tmp_path / name).read_bytes() == (golden / name).read_bytes(), name
 
 
 @pytest.mark.parametrize("conditions", [["A", "B"], ["A", "B", "C"], list("ABCDEF")])

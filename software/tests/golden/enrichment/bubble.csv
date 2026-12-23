@@ -1,0 +1,5 @@
+elementId,Label,Numerator,Denominator,Enrichment,Frequency_Numerator,MaxPositiveEnrichment,EnrichmentQuality
+a,C1,B,A,1.0,0.25,2.0,Stable Binder
+a,C1,C,A,2.0,0.5,2.0,Stable Binder
+a,C1,C,B,1.0,0.5,2.0,Stable Binder
+e,C5,B,A,1.0,0.25,1.0,Weak Binder
