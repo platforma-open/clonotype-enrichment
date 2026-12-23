@@ -3,7 +3,7 @@ import { deepStrictEqual } from "node:assert";
 import { resolve } from "node:path";
 
 tplTest.skipIf(!process.env.PL_ADDRESS)(
-  "enrichment retries double the calculated RAM for a 2 GiB input",
+  "enrichment retries double both input-based and comparison-based requests",
   async ({ helper }) => {
     const result = await helper.renderTemplate(
       false,
@@ -21,10 +21,11 @@ tplTest.skipIf(!process.env.PL_ADDRESS)(
       result.computeOutput("attempts", (a) => a?.getDataAsJson()),
       30000,
     );
-    // 1 GiB + 36 times the input size, distinct from the 32 GiB fallback.
-    deepStrictEqual(
-      attempts,
-      [73, 146, 292].map((gib) => gib * 2 ** 30),
-    );
+    const GiB = 2 ** 30;
+    const wide = GiB + 400000 * 276 * 192;
+    deepStrictEqual(attempts, {
+      ordinary: [73, 146, 292].map((gib) => gib * GiB),
+      wide: [wide, 2 * wide, 4 * wide],
+    });
   },
 );

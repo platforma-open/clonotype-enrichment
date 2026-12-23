@@ -46,11 +46,29 @@ builder := func(canRetry) {
 	return cmd
 }
 
-enrichment := func(unfiltered, withParentOutputs) {
-	// Unfiltered runs exceeded 80 GiB on 1.91 GiB of input. 84x is a lower
-	// bound for twice that peak, including when parent outputs are enabled.
-	if unfiltered { return step(8, 84, 1024, "32GiB") }
-	return step(8, withParentOutputs ? 56 : 36, 1024, "32GiB")
+// A sequenced library is the first condition in both tracks. The control
+// pivots run one antigen at a time, so count their shared order once.
+comparisonCounts := func(n, config) {
+	library := config.sequencedLibraryEnabled ? 1 : 0
+	target := n + library
+	control := config.controlEnabled ? len(config.controlConditionsOrder) + library : 0
+	// The byte-based requests were calibrated through six conditions.
+	if target <= 6 && control <= 6 { return undefined }
+	pairs := func(k) { return k * (k - 1) / 2 }
+	return { target: pairs(target), control: pairs(control) }
+}
+
+enrichment := func(unfiltered, withParentOutputs, counts, elements) {
+	slope := unfiltered ? 84 : (withParentOutputs ? 56 : 36)
+	if is_undefined(counts) { return step(8, slope, 1024, "32GiB") }
+
+	// The input size covers parsing. Wide pivots scale with distinct elements,
+	// even when the input has only one row per element. Reserve the larger
+	// estimate. Parent exports retain extra tables and controls add a second pivot.
+	perElement := counts.target * (withParentOutputs ? 224 : 192) + counts.control * 672
+	ram := f.size("input").times(slope).atLeast(elements.times(perElement)).
+		plus(f.gib(1)).atLeast(f.gib(4)).staticFallback("32GiB")
+	return { onCPU: { cpu: 8, ram: ram } }
 }
 
 // The enrichment CSV can be tiny compared with counts, references and maps.
@@ -63,6 +81,7 @@ export {
 	sizeExport: sizeExport,
 	downsampling: step(8, 5.5, 2048, "32GiB"),
 	design: step(2, 13, 512, "16GiB"),
+	comparisonCounts: comparisonCounts,
 	enrichment: enrichment,
 	maxFrequency: step(1, 27, 512, "32GiB"),
 	parent: { onCPU: { cpu: 1, ram: parentRam } },

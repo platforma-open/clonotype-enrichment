@@ -470,14 +470,22 @@ wf.body(func(args) {
 
 	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args)
 
-	runDownsampling := resources.builder().
+	counts := feats.hasBlobSize ? resources.comparisonCounts(len(conditionOrder), antigenControlConfig) : undefined
+	downsamplingCmd := resources.builder().
 		software(downsamplingSw).
 		resources(resources.downsampling).
 		writeFile("downsampling.json", json.encode(downsampling)).
 		addFile("input.csv", cloneTable, { tag: "input" }).
-		saveFile("result.csv").
-		run()
+		saveFile("result.csv")
+	if !is_undefined(counts) {
+		downsamplingCmd.arg("--sizing").saveFileContent("sizing.json")
+	}
+	runDownsampling := downsamplingCmd.run()
 	downsamplingFile := runDownsampling.getFile("result.csv")
+	elements := undefined
+	if !is_undefined(counts) {
+		elements = runDownsampling.metric("elements", "sizing.json")
+	}
 
 	// Check if inputs are individual clonotypes or clusters
 	inputType := "Unknown"
@@ -496,7 +504,7 @@ wf.body(func(args) {
 		// Run enrichment script with boolean filtering flags for reliable cache differentiation
 		calculateEnrichment := resources.builder().
 			software(assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-enrichment")).
-			resources(resources.enrichment(FilteringConfig.baseFilter == "none", withParentInputs)).
+			resources(resources.enrichment(FilteringConfig.baseFilter == "none", withParentInputs, counts, elements)).
 			addFile("inputFile.csv", downsamplingFile, { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).

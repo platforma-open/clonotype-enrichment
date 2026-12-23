@@ -21,10 +21,10 @@ TestScriptRequests := func() {
 	}
 	check(resources.downsampling, 8, 13312, "32GiB")
 	check(resources.design, 2, 27136, "16GiB")
-	check(resources.enrichment(false, false), 8, 74752, "32GiB")
-	check(resources.enrichment(false, true), 8, 115712, "32GiB")
+	check(resources.enrichment(false, false, undefined, undefined), 8, 74752, "32GiB")
+	check(resources.enrichment(false, true, undefined, undefined), 8, 115712, "32GiB")
 	for parents in [false, true] {
-		check(resources.enrichment(true, parents), 8, 173056, "32GiB")
+		check(resources.enrichment(true, parents, undefined, undefined), 8, 173056, "32GiB")
 	}
 	check(resources.maxFrequency, 1, 55808, "32GiB")
 }
@@ -69,7 +69,7 @@ TestTableSizing := func() {
 
 TestRetries := func() {
 	for enabled in [false, true] {
-		cmd := resources.builderForQueue(enabled).resources(resources.enrichment(false, false))
+		cmd := resources.builderForQueue(enabled).resources(resources.enrichment(false, false, undefined, undefined))
 		if enabled {
 			for bytes in [64 * units.GiB, 128 * units.GiB] {
 				cmd = cmd._fallbackEntries().OOM[0].builder
@@ -77,5 +77,40 @@ TestRetries := func() {
 			}
 		}
 		test.isTrue(is_undefined(cmd._fallbackEntries()), "no additional retries")
+	}
+}
+
+TestWideEnrichment := func() {
+	counts := resources.comparisonCounts
+	test.isTrue(is_undefined(counts(6, {})))
+	test.isEqual({ target: 21, control: 0 }, counts(6, { sequencedLibraryEnabled: true }))
+	test.isEqual({ target: 15, control: 21 }, counts(6, {
+		controlEnabled: true, controlConditionsOrder: [1, 2, 3, 4, 5, 6, 7]
+	}))
+	control := counts(16, {
+		sequencedLibraryEnabled: true, controlEnabled: true,
+		controlConditionsOrder: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+	})
+	test.isEqual({ target: 136, control: 78 }, control)
+	elements := f._internal.outputMetric("elements", "test", "report")
+	request := func(pairs, parents, keys, size) {
+		step := resources.enrichment(false, parents, pairs, elements).onCPU
+		test.isEqual(8, step.cpu)
+		test.isEqual("32GiB", f.fallbackOf(step.ram))
+		return f.evaluateWith(step.ram, { size: size, elements: keys })
+	}
+	// Sparse inputs expand with the pivot width. Dense inputs must not
+	// count the same element once per condition.
+	test.isEqual(4 * units.GiB, request(counts(16, {}), false, 100000, 40 * units.MiB))
+	test.isEqual(73 * units.GiB, request(counts(16, {}), false, 100000, 2 * units.GiB))
+	for point in [
+		[counts(12, {}), false, 400000, 2.64],
+		[counts(16, {}), false, 800000, 7.36],
+		[counts(16, {}), true, 400000, 4.93],
+		[counts(24, {}), false, 400000, 7.9],
+		[counts(24, {}), true, 400000, 10.12],
+		[control, true, 200000, 7.54]
+	] {
+		test.isTrue(request(point[0], point[1], point[2], 10 * units.MiB) >= int(2 * point[3] * units.GiB))
 	}
 }
