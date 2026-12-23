@@ -1,0 +1,6 @@
+elementId,Label,Frequency A,Frequency B,Frequency C,Enrichment B vs A,Enrichment C vs A,Enrichment C vs B,MaxPositiveEnrichment,Overall Log2FC,_max_freq,EnrichmentQuality
+a,C1,0.125,0.25,0.5,1.0,2.0,1.0,2.0,2.0,0.5,Stable Binder
+b,C2,0.5,0.25,0.125,-1.0,-2.0,-1.0,0.0,-2.0,0.5,Weak Binder
+c,C3,0.25,0.25,0.25,0.0,0.0,0.0,0.0,0.0,0.25,Weak Binder
+d,C4,0.0,0.0,0.125,,,,0.0,,0.125,Weak Binder
+e,C5,0.125,0.25,0.0,1.0,,,1.0,,0.25,Weak Binder

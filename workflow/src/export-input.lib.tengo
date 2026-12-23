@@ -1,0 +1,62 @@
+pt := import("@platforma-sdk/workflow-tengo:pt")
+parentInputs := import(":parent-inputs")
+resources := import(":resources")
+
+// Match the CSV builder's full join and quoted empty values.
+plain := func(cols, headers, gib) {
+	wf := resources.exportWorkflow(gib)
+	wf.frame(pt.p.full(cols...)).
+		select(pt.sc.numeric().fillNull(""), pt.sc.string().fillNull("")).
+		select(headers...).save("result.csv")
+	return wf.run().getFile("result.csv")
+}
+
+clones := func(abundance, subset, condition, antigen) {
+	axes := abundance.spec.axesSpec
+	cols := [pt.p.column("abundance", abundance)]
+	headers := [pt.axis(axes[0]).alias("sampleId"), pt.axis(axes[1]).alias("elementId"), pt.col("abundance")]
+	for name in ["condition", "antigen"] {
+		col := name == "condition" ? condition : antigen
+		if !is_undefined(col) {
+			cols = append(cols, pt.p.column(name, col))
+			headers = append(headers, pt.col(name))
+		}
+	}
+
+	if is_undefined(subset) {
+		return plain(cols, headers, 32)
+	}
+
+	// With a subset the filtered abundance drives a left join on sample metadata.
+	filtered := pt.p.inner(cols[0], pt.p.column("subset", subset))
+	if len(cols) > 1 {
+		filtered = pt.p.outer(filtered, cols[1:]...)
+	}
+	wf := resources.exportWorkflow(32)
+	wf.frame(filtered).select(headers...).save("result.csv")
+	return wf.run().getFile("result.csv")
+}
+
+// The parent link can carry its two axes in either order.
+parent := func(col, header, elementAxis, otherHeader) {
+	headers := []
+	for axis in col.spec.axesSpec {
+		headers = append(headers, pt.axis(axis).alias(parentInputs.sameAxis(axis, elementAxis) ? "elementId" : otherHeader))
+	}
+	return plain([pt.p.column(header, col)], append(headers, pt.col(header)), 8)
+}
+
+// Definition columns share a single element axis. Keep automatic sizing on
+// backends with blob sizes, and the original 16 GiB elsewhere.
+definition := func(columns, hasBlobSize) {
+	cols := []
+	headers := [pt.axis(columns[0].spec.axesSpec[0]).alias("elementId")]
+	for i, col in columns {
+		key := "clonotypeDefinition_" + i
+		cols = append(cols, pt.p.column(key, col))
+		headers = append(headers, pt.col(key))
+	}
+	return plain(cols, headers, hasBlobSize ? undefined : 16)
+}
+
+export { clones: clones, parent: parent, definition: definition }

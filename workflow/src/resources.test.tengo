@@ -1,0 +1,144 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+units := import("@platforma-sdk/workflow-tengo:units")
+f := import("@platforma-sdk/workflow-tengo:exec.formula")
+resources := import(":resources")
+
+TestScriptRequests := func() {
+	check := func(step, cpu, expectedMiB, fallback) {
+		test.isEqual(cpu, step.onCPU.cpu)
+		ram := step.onCPU.ram
+		test.isEqual(fallback, f.fallbackOf(ram))
+		files := ["input.csv"]
+		ast := f.resolveAst(ram, { input: files }, files)
+		evaluate := func(bytes) {
+			return f.evaluateResource(ast, { size: func(names) {
+				test.isEqual(files, names)
+				return bytes
+			} }, "ram")
+		}
+		test.isEqual(4 * units.GiB, evaluate(1))
+		test.isEqual(expectedMiB * units.MiB, evaluate(2 * units.GiB))
+	}
+	check(resources.downsampling, 8, 13312, "32GiB")
+	check(resources.design, 2, 27136, "16GiB")
+	check(resources.enrichment(false, false, undefined, undefined), 8, 74752, "32GiB")
+	check(resources.enrichment(false, true, undefined, undefined), 8, 115712, "32GiB")
+	for parents in [false, true] {
+		check(resources.enrichment(true, parents, undefined, undefined), 8, 173056, "32GiB")
+	}
+	check(resources.maxFrequency, 1, 55808, "32GiB")
+}
+
+TestLargeAttachments := func() {
+	elements := f._internal.outputMetric("elements", "test", "report")
+	wide := resources.comparisonCounts(12, {}, false)
+	for step in [
+		resources.design,
+		resources.enrichment(true, false, undefined, undefined),
+		resources.enrichment(false, true, wide, elements)
+	] {
+		files := ["input.csv", "definition.csv", "mapping.csv"]
+		ast := f.resolveAst(step.onCPU.ram, { input: ["input.csv"] }, files)
+		ram := f.evaluateResource(ast, {
+			size: func(names) { return len(names) == 3 ? 2 * units.GiB : units.MiB },
+			custom: func(node) { return 100 }
+		}, "ram")
+		test.isEqual(10 * units.GiB + (step.onCPU.cpu == 2 ? 512 : 1024) * units.MiB, ram)
+	}
+}
+
+TestParentInputs := func() {
+	ram := resources.parent.onCPU.ram
+	test.isEqual(1, resources.parent.onCPU.cpu)
+	test.isEqual("16GiB", f.fallbackOf(ram))
+	files := ["counts.csv", "enrichment.csv", "protein_map.csv", "reference.csv"]
+	ast := f.resolveAst(ram, { input: ["enrichment.csv"] }, files)
+	evaluate := func(csv, total) {
+		return f.evaluateResource(ast, { size: func(names) {
+			if names == ["enrichment.csv"] { return csv }
+			test.isEqual(files, names)
+			return total
+		} }, "ram")
+	}
+	test.isEqual(4 * units.GiB, evaluate(1, 4))
+	test.isEqual(75 * units.GiB + 512 * units.MiB, evaluate(557, 15 * units.GiB))
+	test.isEqual(43520 * units.MiB, evaluate(2 * units.GiB, 3 * units.GiB))
+}
+
+TestTableSizing := func() {
+	for gib in [undefined, 8, 16, 32] {
+		opts := {}
+		wf := {}
+		wf.cpu = func(v) { opts.cpu = v; return wf }
+		wf.memSlope = func(v) { opts.memSlope = v; return wf }
+		wf.memFloor = func(v) { opts.memFloor = v; return wf }
+		wf.memIntercept = func(v) { opts.memIntercept = v; return wf }
+		resources.sizeExport(wf, gib)
+		expected := { cpu: 1 }
+		if !is_undefined(gib) {
+			expected.memSlope = 0
+			expected.memFloor = gib * units.GiB
+			expected.memIntercept = gib * units.GiB
+		}
+		test.isEqual(expected, opts)
+		test.isEqual(expected, resources.importOptionsForBackend(gib, is_undefined(gib)))
+	}
+}
+
+TestRetries := func() {
+	for enabled in [false, true] {
+		cmd := resources.builderForQueue(enabled).resources(resources.enrichment(false, false, undefined, undefined))
+		if enabled {
+			for bytes in [64 * units.GiB, 128 * units.GiB] {
+				cmd = cmd._fallbackEntries().OOM[0].builder
+				test.isEqual(string(bytes) + "b", cmd._ramRequest())
+			}
+		}
+		test.isTrue(is_undefined(cmd._fallbackEntries()), "no additional retries")
+	}
+}
+
+TestWideEnrichment := func() {
+	counts := resources.comparisonCounts
+	test.isTrue(is_undefined(counts(6, {}, false)))
+	test.isEqual({ target: 21, control: 0 }, counts(6, { sequencedLibraryEnabled: true }, false))
+	test.isEqual({ target: 15, control: 21 }, counts(6, {
+		controlEnabled: true, controlConditionsOrder: [1, 2, 3, 4, 5, 6, 7]
+	}, false))
+	control := counts(16, {
+		sequencedLibraryEnabled: true, controlEnabled: true,
+		controlConditionsOrder: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+	}, false)
+	test.isEqual({ target: 136, control: 78 }, control)
+	multi := {
+		controlEnabled: true, sequencedLibraryEnabled: true,
+		controlConditionsOrder: [1, 2, 3, 4, 5], negativeAntigens: ["a", "b", "c"]
+	}
+	test.isTrue(is_undefined(counts(5, multi, false)))
+	test.isEqual({ target: 15, control: 45 }, counts(5, multi, true))
+	test.isEqual({ target: 136, control: 15 }, counts(16, multi, false))
+	test.isEqual({ target: 136, control: 45 }, counts(16, multi, true))
+	elements := f._internal.outputMetric("elements", "test", "report")
+	request := func(pairs, parents, keys, size) {
+		step := resources.enrichment(false, parents, pairs, elements).onCPU
+		test.isEqual(8, step.cpu)
+		test.isEqual("32GiB", f.fallbackOf(step.ram))
+		return f.evaluateWith(step.ram, { size: size, elements: keys })
+	}
+	test.isEqual(units.GiB + 400000 * (15 * 224 + 45 * 672),
+		request(counts(5, multi, true), true, 400000, 10 * units.MiB))
+	// Sparse inputs expand with the pivot width. Dense inputs must not
+	// count the same element once per condition.
+	test.isEqual(4 * units.GiB, request(counts(16, {}, false), false, 100000, 40 * units.MiB))
+	test.isEqual(73 * units.GiB, request(counts(16, {}, false), false, 100000, 2 * units.GiB))
+	for point in [
+		[counts(12, {}, false), false, 400000, 2.64],
+		[counts(16, {}, false), false, 800000, 7.36],
+		[counts(16, {}, false), true, 400000, 4.93],
+		[counts(24, {}, false), false, 400000, 7.9],
+		[counts(24, {}, false), true, 400000, 10.12],
+		[control, true, 200000, 7.54]
+	] {
+		test.isTrue(request(point[0], point[1], point[2], 10 * units.MiB) >= int(2 * point[3] * units.GiB))
+	}
+}

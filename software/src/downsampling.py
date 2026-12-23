@@ -2,6 +2,7 @@ import polars as pl
 import numpy as np
 from numpy.random import default_rng
 import json
+import sys
 from scipy.special import binom
 
 
@@ -64,6 +65,12 @@ data = pl.read_csv(input_file)
 if data.schema['abundance'] in [pl.Utf8, pl.String]:
     data = data.filter(pl.col('abundance').ne(""))
 data = data.with_columns(pl.col("abundance").cast(pl.Int64))
+
+# The next step builds a column per condition pair. Estimate the number of
+# pivot rows in bounded memory, before the empty-input return.
+if "--sizing" in sys.argv:
+    with open("sizing.json", "w") as sizing:
+        json.dump({"elements": data["elementId"].drop_nulls().approx_n_unique()}, sizing)
 
 # If there are no clonotypes, return empty dataframe
 if data.count()["elementId"].item() == 0:

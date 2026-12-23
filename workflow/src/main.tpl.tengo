@@ -1,6 +1,8 @@
+feats := import("@platforma-sdk/workflow-tengo:feats")
+resources := import(":resources")
+exportInput := import(":export-input")
 // "hello world"
 wf := import("@platforma-sdk/workflow-tengo:workflow")
-exec := import("@platforma-sdk/workflow-tengo:exec")
 assets:= import("@platforma-sdk/workflow-tengo:assets")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
@@ -49,7 +51,7 @@ variantElementLabel := func(axisSpec) {
 
 // Helper function to calculate annotation values for enrichment data
 calculateAnnotationValues := func(inputFile, enrichmentColumn) {
-	annotationValues := exec.builder().
+	annotationValues := resources.builder().
 		software(assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-annotations")).
 		mem("16GiB").
 		cpu(1).
@@ -138,18 +140,15 @@ addFilterArgs := func(cmd, filtering, withSequencedLibrary) {
 }
 
 // Clonotype definition columns as a CSV keyed by element, or undefined when none are chosen.
-buildClonotypeDefinitionFile := func(columns, args, abundanceSpec) {
+buildClonotypeDefinitionFile := func(columns, args) {
 	if args.clonotypeDefinition == undefined || len(args.clonotypeDefinition) == 0 {
 		return undefined
 	}
-	table := pframes.csvFileBuilder()
-	for i, columnRef in args.clonotypeDefinition {
-		table.add(columns.getColumn(columnRef), {header: "clonotypeDefinition_" + i})
+	definition := []
+	for columnRef in args.clonotypeDefinition {
+		definition = append(definition, columns.getColumn(columnRef))
 	}
-	table.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
-	table.mem("16GiB")
-	table.cpu(1)
-	return table.build()
+	return exportInput.definition(definition, feats.hasBlobSize)
 }
 
 // The plan with every label taken out. The file a step is given is what decides whether it runs
@@ -213,43 +212,26 @@ designBody := func(args) {
 		ll.panic("The design \"%s\" changed after its plan was made. Open the block and update the plan.", plan.designName)
 	}
 
-	// Optional subset, as in classic mode: only its elements enter the analysis, the trace roots
-	// in it and the exports say so. Without one, the plain builder (unfiltered runs unchanged).
 	traceSpec := abundanceSpec
-	cloneTable := undefined
-	if is_undefined(args.inputFilter) {
-		cloneTable = pframes.csvFileBuilder()
-		cloneTable.add(columns.getColumn(args.abundanceRef), {header: "abundance"})
-	} else {
-		f := columns.getColumn(args.inputFilter)
-		traceSpec = f.spec
-		cloneTable = pframes.tableBuilder("csv")
-		cloneTable.addPrimary("main", {
-			__isPrimaryRef: "v1",
-			column: columns.getColumn(args.abundanceRef),
-			filter: { spec: f.spec, data: f.data }
-		}, {header: "abundance"})
+	subset := undefined
+	if !is_undefined(args.inputFilter) {
+		subset = columns.getColumn(args.inputFilter)
+		traceSpec = subset.spec
 	}
-	cloneTable.setAxisHeader(abundanceSpec.axesSpec[0].name, "sampleId")
-	cloneTable.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
-	cloneTable.mem("32GiB")
-	cloneTable.cpu(1)
-	cloneTable = cloneTable.build()
+	cloneTable := exportInput.clones(columns.getColumn(args.abundanceRef), subset, undefined, undefined)
 
-	runDownsampling := exec.builder().
+	runDownsampling := resources.builder().
 		software(downsamplingSw).
-		mem("32GiB").
-		cpu(8).
+		resources(resources.downsampling).
 		writeFile("downsampling.json", json.encode(args.downsampling)).
-		addFile("input.csv", cloneTable).
+		addFile("input.csv", cloneTable, { tag: "input" }).
 		saveFile("result.csv").
 		run()
 
-	cmd := exec.builder().
+	cmd := resources.builder().
 		software(designEnrichmentSw).
-		mem("16GiB").
-		cpu(2).
-		addFile("input.csv", runDownsampling.getFile("result.csv")).
+		resources(resources.design).
+		addFile("input.csv", runDownsampling.getFile("result.csv"), { tag: "input" }).
 		writeFile("plan.json", json.encode(planStructure(plan))).
 		arg("--input").arg("input.csv").
 		arg("--plan").arg("plan.json").
@@ -263,7 +245,7 @@ designBody := func(args) {
 	if !is_undefined(args.controlFrequencyThreshold) {
 		cmd = cmd.arg("--control_frequency_threshold").arg(string(args.controlFrequencyThreshold))
 	}
-	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args, abundanceSpec)
+	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args)
 	if clonotypeDefinitionFile != undefined {
 		cmd = cmd.addFile("clonotypeDefinition.csv", clonotypeDefinitionFile).
 			arg("--clonotype-definition").arg("clonotypeDefinition.csv")
@@ -278,7 +260,7 @@ designBody := func(args) {
 		run()
 
 	// Labels enter here, after the numbers are settled: this reads one frame and writes three.
-	plots := exec.builder().
+	plots := resources.builder().
 		software(designPlotsSw).
 		mem("8GiB").
 		cpu(1).
@@ -298,7 +280,7 @@ designBody := func(args) {
 
 	importParams := pfDesignConv.getColumns(abundanceSpec, plan, blockId, args.enrichmentThreshold)
 	designPf := xsv.importFile(run.getFile("design_enrichment.csv"), "csv", importParams,
-		{ cpu: 1, mem: "16GiB" })
+		resources.importOptions(16))
 
 	trace := pSpec.makeTrace(traceSpec,
 		{
@@ -323,7 +305,7 @@ designBody := func(args) {
 
 	// Plot data. The line and bar plots read the same frame, as in classic mode
 	importPlot := func(file, params) {
-		return pframes.exportFrame(xsv.importFile(plots.getFile(file), "csv", params, { cpu: 1, mem: "16GiB" }))
+		return pframes.exportFrame(xsv.importFile(plots.getFile(file), "csv", params, resources.importOptions(16)))
 	}
 	freqPf := importPlot("plot_freq.csv", pfDesignPlots.freqColumns(abundanceSpec, plan))
 	outputs := {
@@ -479,45 +461,41 @@ wf.body(func(args) {
 		traceSpec = f.spec
 	}
 
-	// Get abundance table. Without a subset, the plain builder (unfiltered runs unchanged).
-	// With one, the abundance is the filtered primary.
-	cloneTable := undefined
-	addCloneColumn := undefined
-	abundanceColumn := columns.getColumn(args.abundanceRef)
-	if is_undefined(filterColumn) {
-		cloneTable = pframes.csvFileBuilder()
-		cloneTable.add(abundanceColumn, {header: "abundance"})
-		addCloneColumn = cloneTable.add
-	} else {
-		cloneTable = pframes.tableBuilder("csv").setColumnJoin("left")
-		cloneTable.addPrimary("main", {
-			__isPrimaryRef: "v1",
-			column: abundanceColumn,
-			filter: filterColumn
-		}, {header: "abundance"})
-		addCloneColumn = cloneTable.addColumn
-	}
-	addCloneColumn(columns.getColumn(args.conditionColumnRef), {header: "condition"})
+	condition := columns.getColumn(args.conditionColumnRef)
+	antigen := undefined
 	if antigenControlConfig.antigenEnabled {
-		addCloneColumn(columns.getColumn(antigenControlConfig.antigenColumnRef), {header: "antigen"})
+		antigen = columns.getColumn(antigenControlConfig.antigenColumnRef)
 	}
-	cloneTable.setAxisHeader(abundanceSpec.axesSpec[0].name, "sampleId")
-	cloneTable.setAxisHeader(abundanceSpec.axesSpec[1].name, "elementId")
-	cloneTable.mem("32GiB")
-	cloneTable.cpu(1)
-	cloneTable = cloneTable.build()
+	cloneTable := exportInput.clones(columns.getColumn(args.abundanceRef), filterColumn, condition, antigen)
 
-	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args, abundanceSpec)
+	clonotypeDefinitionFile := buildClonotypeDefinitionFile(columns, args)
 
-	runDownsampling := exec.builder().
+	variantAxisSpec := abundanceSpec.axesSpec[1]
+	inputs := parentInputs.resolve({
+		mutationCount: columns.getColumns("mutationCount"),
+		parentLink: columns.getColumns("parentLink"),
+		aaToNt: columns.getColumns("aaToNt"),
+		aaMutationCounts: columns.getColumns("aaMutationCounts"),
+		parentLinks: columns.getColumns("parentLinks")
+	}, variantAxisSpec)
+	withParentStep := inputs.parentMode || inputs.pooling
+
+	counts := feats.hasBlobSize ? resources.comparisonCounts(len(conditionOrder), antigenControlConfig, withParentStep) : undefined
+	downsamplingCmd := resources.builder().
 		software(downsamplingSw).
-		mem("32GiB").
-		cpu(8).
+		resources(resources.downsampling).
 		writeFile("downsampling.json", json.encode(downsampling)).
-		addFile("input.csv", cloneTable).
-		saveFile("result.csv").
-		run()
+		addFile("input.csv", cloneTable, { tag: "input" }).
+		saveFile("result.csv")
+	if !is_undefined(counts) {
+		downsamplingCmd.arg("--sizing").saveFileContent("sizing.json")
+	}
+	runDownsampling := downsamplingCmd.run()
 	downsamplingFile := runDownsampling.getFile("result.csv")
+	elements := undefined
+	if !is_undefined(counts) {
+		elements = runDownsampling.metric("elements", "sizing.json")
+	}
 
 	// Check if inputs are individual clonotypes or clusters
 	inputType := "Unknown"
@@ -534,11 +512,10 @@ wf.body(func(args) {
 	// Both options are opt-in, so an ordinary run keeps its exact command and its cached result.
 	runEnrichment := func(elementMap, withParentInputs) {
 		// Run enrichment script with boolean filtering flags for reliable cache differentiation
-		calculateEnrichment := exec.builder().
+		calculateEnrichment := resources.builder().
 			software(assets.importSoftware("@platforma-open/milaboratories.clonotype-enrichment.software:calculate-enrichment")).
-			mem("32GiB").
-			cpu(8).
-			addFile("inputFile.csv", downsamplingFile).
+			resources(resources.enrichment(FilteringConfig.baseFilter == "none", withParentInputs, counts, elements)).
+			addFile("inputFile.csv", downsamplingFile, { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).
 			arg("--enrichment_threshold").arg(string(args.enrichmentThreshold)).
@@ -632,16 +609,6 @@ wf.body(func(args) {
 			run()
 	}
 
-	variantAxisSpec := abundanceSpec.axesSpec[1]
-	inputs := parentInputs.resolve({
-		mutationCount: columns.getColumns("mutationCount"),
-		parentLink: columns.getColumns("parentLink"),
-		aaToNt: columns.getColumns("aaToNt"),
-		aaMutationCounts: columns.getColumns("aaMutationCounts"),
-		parentLinks: columns.getColumns("parentLinks")
-	}, variantAxisSpec)
-	withParentStep := inputs.parentMode || inputs.pooling
-
 	calculateEnrichment := runEnrichment(undefined, withParentStep)
 
 	// Convert script outputs to Pframes
@@ -664,27 +631,27 @@ wf.body(func(args) {
 		antigenControlConfig.controlEnabled, addPresentInNegControl,
 		addMaxNegControlEnrichment, antigenControlConfig.sequencedLibraryEnabled)
 	enrichmentPf := xsv.importFile(enrichCsv, "csv", enrichmentImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		resources.importOptions(32))
 	controlScatterPf := undefined
 	if antigenControlConfig.controlEnabled {
 		controlScatterImportParams := pfControlScatterConv.getColumns(abundanceSpec,
 			conditionOrder, addPresentInNegControl, addMaxNegControlEnrichment)
 		controlScatterPf = xsv.importFile(enrichCsv, "csv", controlScatterImportParams,
-			{ cpu: 1, mem: "32GiB" })
+			resources.importOptions(32))
 	}
 
 	bubbleImportParams := pfBubbleConv.getColumns(abundanceSpec, addPresentInNegControl,
 		addMaxNegControlEnrichment)
 	bubblePf := xsv.importFile(calculateEnrichment.getFile("bubble_data.csv"), "csv", bubbleImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		resources.importOptions(32))
 
 	lineImportParams := pfStackedConv.getColumns(abundanceSpec, addPresentInNegControl, addMaxNegControlEnrichment)
 	linePf := xsv.importFile(calculateEnrichment.getFile("top_10.csv"), "csv", lineImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		resources.importOptions(32))
 
 	stackedImportParams := pfStackedConv.getColumns(abundanceSpec, addPresentInNegControl, addMaxNegControlEnrichment)
 	stackedPf := xsv.importFile(calculateEnrichment.getFile("top_enriched.csv"), "csv", stackedImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		resources.importOptions(32))
 
 	topEnrichedColCsv := calculateEnrichment.getFile("highest_enrichment_clonotype.csv")
 
@@ -695,7 +662,7 @@ wf.body(func(args) {
 		addMaxNegControlEnrichment,
 		antigenControlConfig.sequencedLibraryEnabled)
 	frequencyPf := xsv.importFile(enrichCsv, "csv", frequencyImportParams,
-		{ cpu: 1, mem: "32GiB" })
+		resources.importOptions(32))
 
 	// Prepare pFrame to be exported
 	// Two traces: condition order (block label) and downsampling
@@ -847,33 +814,21 @@ wf.body(func(args) {
 		// Label the exported column after the underlying element type.
 		elementLabel := clonoAbundanceSpec.axesSpec[1].name == "pl7.app/variantKey" ? variantElementLabel(clonoAbundanceSpec.axesSpec[1]) : "Clonotype"
 
-		clonoCloneTable := pframes.csvFileBuilder()
-		clonoCloneTable.add(columns.getColumn(args.clonotypeAbundanceRef), {header: "abundance"})
-		clonoCloneTable.add(columns.getColumn(args.conditionColumnRef), {header: "condition"})
-		if antigenControlConfig.antigenEnabled {
-			clonoCloneTable.add(columns.getColumn(antigenControlConfig.antigenColumnRef), {header: "antigen"})
-		}
-		clonoCloneTable.setAxisHeader(clonoAbundanceSpec.axesSpec[0].name, "sampleId")
-		clonoCloneTable.setAxisHeader(clonoAbundanceSpec.axesSpec[1].name, "elementId")
-		clonoCloneTable.mem("32GiB")
-		clonoCloneTable.cpu(1)
-		clonoCloneTable = clonoCloneTable.build()
+		clonoCloneTable := exportInput.clones(columns.getColumn(args.clonotypeAbundanceRef), undefined, condition, antigen)
 
 		// Same downsampling pipeline as the cluster-level frequencies.
-		clonoDownsampling := exec.builder().
+		clonoDownsampling := resources.builder().
 			software(downsamplingSw).
-			mem("32GiB").
-			cpu(8).
+			resources(resources.downsampling).
 			writeFile("downsampling.json", json.encode(downsampling)).
-			addFile("input.csv", clonoCloneTable).
+			addFile("input.csv", clonoCloneTable, { tag: "input" }).
 			saveFile("result.csv").
 			run()
 
-		clonoMaxFreq := exec.builder().
+		clonoMaxFreq := resources.builder().
 			software(clonotypeMaxFreqSw).
-			mem("32GiB").
-			cpu(1).
-			addFile("inputFile.csv", clonoDownsampling.getFile("result.csv")).
+			resources(resources.maxFrequency).
+			addFile("inputFile.csv", clonoDownsampling.getFile("result.csv"), { tag: "input" }).
 			arg("--input_data").arg("inputFile.csv").
 			arg("--conditions").arg(string(conditionOrder)).
 			arg("--output").arg("clonotype_max_frequency.csv")
@@ -888,7 +843,7 @@ wf.body(func(args) {
 
 		clonoFreqImportParams := pfClonotypeFrequencyConv.getColumns(clonoAbundanceSpec, downsampling, conditionOrder, blockId, elementLabel)
 		clonoFreqPf := xsv.importFile(clonoMaxFreq.getFile("clonotype_max_frequency.csv"), "csv", clonoFreqImportParams,
-			{ cpu: 1, mem: "16GiB" })
+			resources.importOptions(16))
 
 		// Two traces: condition order (block label) and downsampling
 		clonoTrace := pSpec.makeTrace(clonoAbundanceSpec,

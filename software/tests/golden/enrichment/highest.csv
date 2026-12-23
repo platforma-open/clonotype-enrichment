@@ -1,0 +1,5 @@
+elementId,Label,Comparison,Numerator,Denominator,Enrichment,Frequency_Numerator,Overall Log2FC,EnrichmentQuality
+a,C1,C vs A,C,A,2.0,0.5,2.0,Stable Binder
+e,C5,B vs A,B,A,1.0,0.25,,Weak Binder
+c,C3,B vs A,B,A,0.0,0.25,0.0,Weak Binder
+b,C2,B vs A,B,A,-1.0,0.25,-2.0,Weak Binder

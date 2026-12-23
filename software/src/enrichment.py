@@ -995,6 +995,29 @@ def _calculate_enrichments_vectorized(
     return result_df.select(result_cols)
 
 
+# Limit each expanded table, including when the number of comparisons grows.
+_MAX_DETAIL_ROWS = 1_000_000
+
+
+def _highest_enrichment(results, enrichment_cols, condition_order):
+    # The pivot has one row per element. All comparisons for an element
+    # stay together, in the original column order, including tied values.
+    batch_size = max(1, _MAX_DETAIL_ROWS // max(len(enrichment_cols), len(condition_order)))
+
+    def winners(batch):
+        return (
+            _create_detailed_enrichment_table(batch, enrichment_cols, condition_order)
+            .group_by(['elementId', 'Label'])
+            .agg(pl.all().sort_by(['Enrichment', 'elementId'], descending=[True, False]).first())
+        )
+
+    if results.is_empty():
+        return winners(results)
+    return pl.concat([winners(batch) for batch in results.iter_slices(batch_size)]).sort(
+        ['Enrichment', 'elementId'], descending=[True, False]
+    )
+
+
 def _process_outputs(
     enrichment_results: pl.DataFrame,
     condition_order: List[str],
@@ -1014,21 +1037,10 @@ def _process_outputs(
         col for col in enrichment_results.collect_schema().names() if col.startswith('Enrichment ')]
 
     if enrichment_cols:
-        # Create detailed enrichment table efficiently
-        enrichment_detailed = _create_detailed_enrichment_table(
-            enrichment_results, enrichment_cols, condition_order
-        )
-
-        # Save highest enrichment if requested
         if highest_enrichment_csv:
-            highest_enrichment = (
-                enrichment_detailed
-                .filter(pl.col('Enrichment').is_not_null())
-                .group_by(['elementId', 'Label'])
-                .agg(pl.all().sort_by(['Enrichment', 'elementId'], descending=[True, False]).first())
-                .sort(['Enrichment', 'elementId'], descending=[True, False])
+            _highest_enrichment(enrichment_results, enrichment_cols, condition_order).write_csv(
+                highest_enrichment_csv
             )
-            highest_enrichment.write_csv(highest_enrichment_csv)
 
         # Process bubble data
         bubble_data = _create_bubble_data(

@@ -1,0 +1,13 @@
+sampleId,elementId,abundance,downsampledAbundance,condition
+s1,a,1,1,A
+s1,b,4,4,A
+s1,c,2,2,A
+s1,e,1,1,A
+s2,a,2,2,B
+s2,b,2,2,B
+s2,c,2,2,B
+s2,e,2,2,B
+s3,a,4,4,C
+s3,b,1,1,C
+s3,c,2,2,C
+s3,d,1,1,C
